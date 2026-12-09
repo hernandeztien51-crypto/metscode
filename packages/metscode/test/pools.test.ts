@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { autoPools, canonicalModel, POOLS, POOL_HOSTS } from "../src/catalog"
+import { AUTO_CHAIN, autoPools, canonicalModel, POOLS, POOL_HOSTS } from "../src/catalog"
 
 test("same model from different hosts lines up", () => {
   const ids = ["meta-llama/Llama-3.3-70B-Instruct-Turbo", "accounts/fireworks/models/llama-v3p3-70b-instruct", "meta-llama/llama-3.3-70b-instruct", "Meta-Llama-3.3-70B-Instruct", "meta/llama-3.3-70b-instruct"]
@@ -16,7 +16,9 @@ test("auto pools keep only models with two or more hosts", () => {
 
 test("every starter pool host has connection details", () => {
   for (const [model, def] of Object.entries(POOLS)) {
+    if (model === "auto") continue // its hosts come from AUTO_CHAIN
     expect(Object.keys(def.hosts).length).toBeGreaterThanOrEqual(2)
-    for (const host of Object.keys(def.hosts)) expect(POOL_HOSTS[host], `${model}: ${host}`).toBeDefined()
+    for (const host of Object.keys(def.hosts)) expect(POOL_HOSTS[host.split("#")[0]], `${model}: ${host}`).toBeDefined()
   }
+  for (const id of AUTO_CHAIN) expect(POOLS[id], id).toBeDefined()
 })

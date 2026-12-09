@@ -22,6 +22,9 @@ irm https://raw.githubusercontent.com/hernandeztien51-crypto/metscode/main/insta
 Then run `metscode`; the first start sets everything up. `metscode update` gets the newest release later.
 The binary is self-contained: no Bun, Node or npm needed. Each download is checked against `SHA256SUMS`.
 
+If the download fails, the installer says why: the repo is still private, there's no release yet, or the
+release is still building.
+
 **While the repo is private** those links need a GitHub sign-in, so use the GitHub CLI instead
 (`pkg install gh` on Termux, then `gh auth login` once):
 
@@ -44,6 +47,23 @@ From source instead: `bun install`, then `packages/metscode/bin/metscode` (needs
 - **Ollama, LM Studio, vLLM, llama.cpp, Jan** on your own computer.
 
 `metscode free` lists everything free, with each plan's limits.
+
+## Never stuck: `pool/auto`
+
+Pick `pool/auto` (it's the default in the web page) and Metscode answers with the best model you can reach
+right now: DeepSeek V4 Pro, then Kimi K2.6, GLM 5.2, DeepSeek 4.1 Flash, Qwen3 Coder, then a mix of free
+models (OpenCode Zen's free models, OpenRouter, Groq, Cerebras, NVIDIA, Pollinations and your local Ollama).
+
+- **Waits for each host's own reset.** When a host says you've used today's free requests (a 429, or
+  rate-limit headers that hit 0), Metscode skips it until the time it gave and uses your next host. Every
+  `metscode` you run shares that list, so a host that's out isn't tried again by each new process.
+- **Most left first**: set `"strategy": "most-left"` on a pool and it starts with the host that has the most
+  requests left today.
+- `metscode usage` shows what's left per host and which hosts are waiting for their reset, and when.
+
+Every request still goes to a host you connected (or a free model that needs no account) under that host's
+own limits. Connecting more free accounts with `metscode accounts` is what raises the total; Metscode doesn't
+get around any host's limits.
 
 ## Accounts: one screen
 

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { AGENTS, autoPools, BUILTIN, DEEPSEEK_POOL, effortVariants, HOSTS, POOL_HOSTS, POOLS } from "./catalog.ts"
+import { AGENTS, AUTO_CHAIN, autoPools, BUILTIN, DEEPSEEK_POOL, effortVariants, HOSTS, POOL_HOSTS, POOLS } from "./catalog.ts"
 import { CONNECTORS } from "./connectors.ts"
 import { rewrite, type RouteSettings } from "./route.ts"
 import { makeTheme, paletteFromImage, PRESETS } from "./theme.ts"
@@ -97,11 +97,12 @@ export function poolDefs(): PoolDefs {
 
 function poolHosts(hosts: Record<string, string>, order: string[] = []) {
   return Object.entries(hosts)
-    .filter(([id]) => POOL_HOSTS[id])
-    .sort(([a], [b]) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99))
+    .filter(([id]) => POOL_HOSTS[id.split("#")[0]])
+    .sort(([a], [b]) => (order.indexOf(a.split("#")[0]) + 1 || 99) - (order.indexOf(b.split("#")[0]) + 1 || 99))
     .map(([id, model]) => {
-      const h = POOL_HOSTS[id]
-      return { id, name: h.name, baseURL: h.baseURL, model, apiKeyEnv: h.env, effortStyle: h.effort, ...(h.env.length ? {} : { keyless: true, apiKey: "local" }) }
+      // "zen#hy4" is the zen host serving a second model in the same pool.
+      const h = POOL_HOSTS[id.split("#")[0]]
+      return { id, name: h.name, baseURL: h.baseURL, model, apiKeyEnv: h.env, effortStyle: h.effort, ...(h.publicKey ? { publicKey: h.publicKey } : {}), ...(h.env.length ? {} : { keyless: true, apiKey: "local" }) }
     })
 }
 
@@ -115,11 +116,16 @@ export function buildPool(order: string[] = []) {
       strategy: "failover",
       order,
       models: Object.fromEntries(Object.entries(defs).map(([id, d]) => [id, poolHosts(d.hosts, order)])),
+      // When every host of a model is out (rate-limited until its reset), fall through instead of stopping.
+      fallback: {
+        auto: AUTO_CHAIN,
+        ...Object.fromEntries(Object.keys(defs).filter((id) => id !== "auto" && id !== "free-mix").map((id) => [id, ["free-mix"]])),
+      },
     },
     models: Object.fromEntries(
       Object.entries(defs).map(([id, d]) => [
         id,
-        { name: `${d.name} · ${Object.keys(d.hosts).length} hosts`, ...(d.reasoning ? { capabilities: reasoning(["none", "low", "medium", "high"]), variants: effortVariants(["off", "low", "medium", "high"]) } : {}) },
+        { name: id === "auto" ? d.name : `${d.name} · ${Object.keys(d.hosts).length} hosts`, ...(d.reasoning ? { capabilities: reasoning(["none", "low", "medium", "high"]), variants: effortVariants(["off", "low", "medium", "high"]) } : {}) },
       ]),
     ),
   }

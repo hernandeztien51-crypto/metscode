@@ -20,6 +20,8 @@ const CONFIG_DIR =
 
 export function modelList(): { id: string; group: string }[] {
   const out: { id: string; group: string }[] = [
+    { id: "pool/auto", group: "Best available, never stops" },
+    { id: "pool/free-mix", group: "Best available, never stops" },
     { id: "opencode/deepseek-v4.1-flash-free", group: "Free, no account" },
     { id: "opencode/big-pickle", group: "Free, no account" },
   ]
@@ -30,7 +32,7 @@ export function modelList(): { id: string; group: string }[] {
       for (const mid of Object.keys(p.models ?? {})) out.push({ id: `${pid}/${mid}`, group })
     }
   } catch {}
-  return out
+  return out.filter((m, i) => out.findIndex((x) => x.id === m.id) === i)
 }
 
 function state() {

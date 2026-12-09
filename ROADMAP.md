@@ -42,9 +42,20 @@ were joined into one 3-second video. A start frame switches fal's model to its i
 the gallery; chat answered and kept the same session on a second message; saving a key worked and an unknown
 key name was refused; studio made an image. Without the token: 401. With a foreign Host header: 421.
 
+**Never stuck (round 5)**: three separate `metscode run -m pool/big` processes on mocks, where the first
+host answered 429 with a one-hour retry and the pool fell back to the next model. All three answered, in about
+5 s each (start-up included). The 429 host was called once in total, not once per process, because the
+wait is shared in `bench.json`. `metscode usage` listed it as waiting, "back in 1 min". Rate-limit
+headers in seconds, milliseconds, "1m30s", Unix time and HTTP dates are all read. "Most left first" ordering
+picked the host with more requests left. OpenCode Zen's free models are now pool hosts too.
+
+**Installer errors (round 5)**: on a failed download it checks GitHub and says which case it is: private repo
+(make it public, or use `gh`), no release yet (Actions > release > Run workflow), or still building.
+Tested with a fake curl for each case.
+
 **Earlier rounds**: DeepSeek pool failover (no added time over a healthy host; plain opencode took 91 s on a
 dead host), pools for every shared model, effort levels, Cloudflare Worker routing, agents (real OpenCode CLI),
-themes, connectors, projects. 16 tests pass in total.
+themes, connectors, projects, Termux install, self-update, streaming. 21 tests pass in total.
 
 ## Not tested here, or partly done
 
@@ -65,6 +76,9 @@ themes, connectors, projects. 16 tests pass in total.
 - **Freebuff**: launched as-is only. It has no headless mode or API, so it can't be a model or a team member.
 - **Qoder**: needs your `qoder login` or a personal access token.
 - **Quota left** shows only for hosts that send rate-limit headers (OpenAI-style, Groq, Cerebras, Anthropic).
+  A host that sends none is only skipped after a 429, for its retry-after or one minute.
+- **Newer models**: live model lists couldn't be read from the sandbox, so new pool entries come from the
+  model list bundled with opencode (OpenCode Zen's free models). `metscode providers refresh` adds the rest.
 
 ## Not built, on purpose
 
@@ -79,6 +93,7 @@ themes, connectors, projects. 16 tests pass in total.
 ## Next
 
 - One run with real keys to fix any host URL or model id that's off.
+- Answer caching for repeated requests (not built yet).
 - A browser sign-in button in the web page.
 - A build made for Android itself, so Termux wouldn't need Ubuntu (Bun has no Android build yet).
 - A TUI screen for accounts, pool order and route.

@@ -3,6 +3,7 @@
 // on rate limits, server errors and network errors. Effort levels are translated per host.
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import { setupError } from "./agent-model.ts"
+import { Bench, readQuota } from "./quota.ts"
 import type {
   LanguageModelV3,
   LanguageModelV3CallOptions,
@@ -29,16 +30,21 @@ export interface PoolHost {
   enabled?: boolean
   /** Hosts that need no key (local servers). */
   keyless?: boolean
+  /** Key to send when you have none, for a host's own documented no-account tier. */
+  publicKey?: string
 }
 
 export interface PoolSettings {
   name?: string
-  strategy?: "failover" | "round-robin"
+  /** failover: in order. round-robin: spread. most-left: the host with the most quota left first. */
+  strategy?: "failover" | "round-robin" | "most-left"
   /** Model id -> hosts. A plain `hosts` array applies to every model id. */
   hosts?: PoolHost[]
   models?: Record<string, PoolHost[]>
   /** Milliseconds to keep a host benched after it fails. Default 60000. */
   cooldownMs?: number
+  /** Model id -> other model ids to fall through to when every host of this one is out. */
+  fallback?: Record<string, string[]>
   /** Log which host served each request to stderr when METSCODE_POOL_DEBUG=1. */
   debug?: boolean
 }
@@ -47,6 +53,11 @@ const RETRYABLE = new Set([408, 409, 425, 429, 500, 502, 503, 504, 520, 522, 524
 
 function keyFor(host: PoolHost): string | undefined {
   if (host.apiKey) return host.apiKey
+  const own = ownKey(host)
+  return own ?? host.publicKey
+}
+
+function ownKey(host: PoolHost): string | undefined {
   const envs = host.apiKeyEnv === undefined ? [] : Array.isArray(host.apiKeyEnv) ? host.apiKeyEnv : [host.apiKeyEnv]
   for (const env of envs) {
     const value = process.env[env]
@@ -106,7 +117,7 @@ class PoolModel implements LanguageModelV3 {
     readonly modelId: string,
     private readonly hosts: PoolHost[],
     private readonly settings: PoolSettings,
-    private readonly bench: Map<string, number>,
+    private readonly bench: Bench,
   ) {
     this.provider = settings.name ?? "metscode-pool"
   }
@@ -118,8 +129,14 @@ class PoolModel implements LanguageModelV3 {
       throw setupError(`Metscode pool "${this.modelId}": no host has an API key. Set one of: ${wanted}`)
     }
     const now = Date.now()
-    const fresh = usable.filter((h) => (this.bench.get(`${h.id}|${h.model}`) ?? 0) <= now)
-    const benched = usable.filter((h) => (this.bench.get(`${h.id}|${h.model}`) ?? 0) > now)
+    const key = (h: PoolHost) => `${h.id}|${h.model}`
+    let fresh = usable.filter((h) => this.bench.get(key(h)) <= now)
+    // Hosts that said they're out go last, soonest back first, and only if nothing else is left.
+    const benched = usable.filter((h) => this.bench.get(key(h)) > now).sort((a, b) => this.bench.get(key(a)) - this.bench.get(key(b)))
+    if (this.settings.strategy === "most-left") {
+      const room = (h: PoolHost) => this.bench.remaining(key(h)) ?? 0.5
+      fresh = fresh.map((h, i) => ({ h, i })).sort((a, b) => room(b.h) - room(a.h) || a.i - b.i).map((x) => x.h)
+    }
     let list = [...fresh, ...benched]
     if (this.settings.strategy === "round-robin" && fresh.length > 1) {
       const start = this.cursor++ % fresh.length
@@ -136,7 +153,7 @@ class PoolModel implements LanguageModelV3 {
       apiKey: keyFor(host) ?? "none",
       headers: host.headers,
       includeUsage: true,
-      fetch: effortFetch(host.effortStyle ?? "reasoning_effort", () => level),
+      fetch: this.watch(host, effortFetch(host.effortStyle ?? "reasoning_effort", () => level)),
     })
     // Drop effort keys from provider options; the fetch wrapper writes them per host.
     const passthrough: Record<string, Record<string, unknown>> = {}
@@ -147,13 +164,26 @@ class PoolModel implements LanguageModelV3 {
     return { model: provider.chatModel(host.model), call: { ...options, providerOptions: passthrough as any } }
   }
 
+  /** Read each answer's rate-limit headers, so a host that's out is skipped until its own reset. */
+  private watch(host: PoolHost, inner: typeof fetch): typeof fetch {
+    return (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await inner(input, init)
+      this.bench.observe(`${host.id}|${host.model}`, readQuota(res.headers, res.status), this.settings.cooldownMs ?? 60_000)
+      return res
+    }) as typeof fetch
+  }
+
   private note(host: PoolHost, outcome: string) {
     if (this.settings.debug || process.env.METSCODE_POOL_DEBUG === "1")
       process.stderr.write(`[metscode-pool] ${this.modelId} -> ${host.id} (${host.model}): ${outcome}\n`)
   }
 
   private fail(host: PoolHost, error: unknown) {
-    this.bench.set(`${host.id}|${host.model}`, Date.now() + (this.settings.cooldownMs ?? 60_000))
+    const key = `${host.id}|${host.model}`
+    const status = (error as { statusCode?: number })?.statusCode
+    // A wrong key or model won't fix itself in a minute; a host's own reset time (set by watch) wins.
+    const wait = status === 401 || status === 403 || status === 404 ? 15 * 60_000 : (this.settings.cooldownMs ?? 60_000)
+    if (this.bench.get(key) < Date.now() + wait) this.bench.set(key, Date.now() + wait)
     this.note(host, `failed: ${(error as Error)?.message ?? String(error)}`)
   }
 
@@ -212,10 +242,18 @@ class PoolModel implements LanguageModelV3 {
   }
 }
 
-export function createMetsPool(settings: PoolSettings = {}) {
-  const bench = new Map<string, number>()
+export function createMetsPool(settings: PoolSettings = {}, bench = new Bench(process.env.METSCODE_BENCH_FILE ?? undefined)) {
   const cache = new Map<string, PoolModel>()
-  const hostsFor = (modelId: string) => settings.models?.[modelId] ?? settings.hosts ?? []
+  const own = (modelId: string) => settings.models?.[modelId] ?? settings.hosts ?? []
+  /** This model's hosts, then each fallback model's hosts, without repeats or loops. */
+  const hostsFor = (modelId: string, seen = new Set<string>()): PoolHost[] => {
+    if (seen.has(modelId)) return []
+    seen.add(modelId)
+    const out = [...own(modelId)]
+    for (const next of settings.fallback?.[modelId] ?? []) out.push(...hostsFor(next, seen))
+    const keys = new Set<string>()
+    return out.filter((h) => !keys.has(`${h.id}|${h.model}`) && keys.add(`${h.id}|${h.model}`))
+  }
   const languageModel = (modelId: string) => {
     let model = cache.get(modelId)
     if (!model) {

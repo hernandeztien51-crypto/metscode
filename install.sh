@@ -46,7 +46,23 @@ fetch() { # fetch <file> <dest>
   if curl -fL --progress-bar "${download%/}/$1" -o "$2"; then return 0; fi
   # A private repo needs a signed-in GitHub CLI.
   if command -v gh >/dev/null 2>&1 && gh release download -R "$repo" -p "$1" -O "$2" --clobber 2>/dev/null; then return 0; fi
-  die "couldn't download $1 from $download. If the repo is private, run 'gh auth login' first, or set METSCODE_DOWNLOAD."
+  why
+}
+
+# Say why a download failed, in words, instead of a bare 404.
+why() {
+  if [ -n "${METSCODE_DOWNLOAD:-}" ]; then die "couldn't download from $download (check METSCODE_DOWNLOAD)"; fi
+  code=$(curl -s -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$repo" || echo 000)
+  case "$code" in
+    404) die "the GitHub repo $repo is private (or doesn't exist), so it can't be downloaded without signing in.
+  Either make the repo public on GitHub (Settings > Change visibility), or install the GitHub CLI
+  ('pkg install gh' on Termux), run 'gh auth login', and run this installer again." ;;
+    200) rel=$(curl -s -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$repo/releases/latest" || echo 000)
+      [ "$rel" = 404 ] && die "$repo has no release yet. On GitHub open Actions > release > Run workflow, then try again."
+      die "the latest release of $repo doesn't have $name yet; it may still be building. Try again in a few minutes." ;;
+    000) die "couldn't reach GitHub; check your internet connection" ;;
+    *) die "GitHub answered $code; try again in a minute" ;;
+  esac
 }
 
 fetch "$name" "$tmp/$name"

@@ -127,7 +127,10 @@ export const AGENTS = [
 // ---------- Pools for every model that more than one host serves ----------
 
 /** Connection details for hosts that can sit in a pool. */
-export const POOL_HOSTS: Record<string, { name: string; baseURL: string; env: string[]; effort: EffortStyle }> = {
+export const POOL_HOSTS: Record<string, { name: string; baseURL: string; env: string[]; effort: EffortStyle; publicKey?: string }> = {
+  // OpenCode Zen's free models need no account: opencode itself sends the key "public" for them.
+  // With your own Zen key (OPENCODE_API_KEY) that key is used instead. Ids from opencode's model catalog, Dec 2026.
+  zen: { name: "OpenCode Zen (free models)", baseURL: "https://opencode.ai/inference/openai/v1", env: ["OPENCODE_API_KEY"], effort: "reasoning_effort", publicKey: "public" },
   ...Object.fromEntries(DEEPSEEK_POOL.map((h) => [h.id, { name: h.name, baseURL: h.baseURL, env: h.env, effort: h.effort === "thinking" ? "thinking" : h.effort }])),
   deepseek: { name: "DeepSeek (official)", baseURL: "https://api.deepseek.com", env: ["DEEPSEEK_API_KEY"], effort: "thinking" },
   groq: { name: "Groq", baseURL: "https://api.groq.com/openai/v1", env: ["GROQ_API_KEY"], effort: "reasoning_effort" },
@@ -158,8 +161,11 @@ export interface PoolModelDef {
  * Starter pools. Host model ids other than DeepSeek V4.1's come from memory of each host's catalog;
  * `metscode providers refresh` rebuilds these from every host's live /models list.
  */
+/** What `pool/auto` tries, in order: strongest pools first, then everything free, then your own computer. */
+export const AUTO_CHAIN = ["deepseek-v4-pro", "kimi-k2.6", "glm-5.2", "deepseek-v4.1-flash", "qwen3-coder-480b", "free-mix"]
+
 export const POOLS: Record<string, PoolModelDef> = {
-  "deepseek-v4.1-flash": { name: "DeepSeek V4.1 Flash", reasoning: true, hosts: Object.fromEntries(DEEPSEEK_POOL.map((h) => [h.id, h.model])) },
+  "deepseek-v4.1-flash": { name: "DeepSeek V4.1 Flash", reasoning: true, hosts: { ...Object.fromEntries(DEEPSEEK_POOL.map((h) => [h.id, h.model])), zen: "deepseek-v4.1-flash-free" } },
   "deepseek-v4-pro": {
     name: "DeepSeek V4 Pro",
     reasoning: true,
@@ -167,11 +173,25 @@ export const POOLS: Record<string, PoolModelDef> = {
   },
   "kimi-k2.6": { name: "Kimi K2.6", reasoning: true, hosts: { moonshot: "kimi-k2.6", openrouter: "moonshotai/kimi-k2.6", together: "moonshotai/Kimi-K2.6", deepinfra: "moonshotai/Kimi-K2.6", fireworks: "accounts/fireworks/models/kimi-k2p6" } },
   "glm-5.2": { name: "GLM 5.2", reasoning: true, hosts: { zai: "glm-5.2", openrouter: "z-ai/glm-5.2", deepinfra: "zai-org/GLM-5.2", together: "zai-org/GLM-5.2", fireworks: "accounts/fireworks/models/glm-5p2" } },
+  // Not one model: the strongest model you can reach right now. Its hosts come from the pools in AUTO_CHAIN.
+  auto: { name: "Auto (strongest available; never stops while any host or local model answers)", reasoning: true, hosts: {} },
   // Not one model: the best free models on your own free accounts, best first. Each host is your own account.
   "free-mix": {
     name: "Free mix (best free model available, different models)",
     reasoning: false,
-    hosts: { openrouter: "recursive/flint-v1.0:free", groq: "openai/gpt-oss-120b", cerebras: "gpt-oss-120b", nvidia: "openai/gpt-oss-120b", pollinations: "gpt-oss-20b", ollama: "gpt-oss:20b" },
+    hosts: {
+      zen: "deepseek-v4.1-flash-free",
+      openrouter: "recursive/flint-v1.0:free",
+      groq: "openai/gpt-oss-120b",
+      cerebras: "gpt-oss-120b",
+      "zen#hy4": "hy4-flash-free",
+      "zen#mimo": "mimo-v2.6-flash-free",
+      nvidia: "openai/gpt-oss-120b",
+      "zen#nemotron": "nemotron-3.5-super-vl-free",
+      "zen#pickle": "big-pickle",
+      pollinations: "gpt-oss-20b",
+      ollama: "gpt-oss:20b",
+    },
   },
   "deepseek-r1": {
     name: "DeepSeek R1",

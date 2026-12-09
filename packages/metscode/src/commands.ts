@@ -7,6 +7,7 @@ import { ACCOUNTS, connected, KEYS_FILE, saveKey, type Account } from "./account
 import { LOCAL_MODELS, TOP_MODELS } from "./catalog.ts"
 import { generate, MOVES, PROVIDERS as STUDIO, readGallery, ready as studioReady, reel, STYLES, writeGalleryPage } from "./studio.ts"
 import { runTeam, type Mode } from "./team.ts"
+import { Bench } from "./quota.ts"
 import { readUsage, summarize, USAGE_FILE } from "./usage.ts"
 
 const c = {
@@ -111,6 +112,15 @@ export function usageCmd() {
   if (pools.length) {
     console.log(c.b("\nPer pool (all its hosts together)"))
     for (const p of pools) console.log(`  ${c.p(p.model.padEnd(34))} ${String(p.requests).padStart(5)} req  ${c.dim(`${p.hostsUsed} of ${p.hosts} hosts used today`)}${p.limited ? c.warn(`  ${p.limited} rate-limited, moved to the next host`) : ""}`)
+  }
+  const out = new Bench().list().sort((a, b) => a.back - b.back)
+  if (out.length) {
+    console.log(c.b("\nWaiting for their own reset (skipped until then; your next host or model answers)"))
+    for (const b of out) {
+      const [host, model] = b.key.split("|")
+      const mins = Math.max(1, Math.round((b.back - Date.now()) / 60_000))
+      console.log(`  ${c.p(host.padEnd(18))} ${c.dim((model ?? "").padEnd(34))} back in ${mins < 90 ? `${mins} min` : `${Math.round(mins / 60)} h`}`)
+    }
   }
   console.log(c.b("\nFree plans you have connected"))
   for (const a of accountViews().filter((v) => v.connected && v.free))
@@ -230,6 +240,8 @@ export function modelsCmd() {
   console.log(c.b("\nLargest models you can run at home (Ollama)"))
   for (const m of LOCAL_MODELS) console.log(`  ${c.p(`ollama pull ${m.tag}`.padEnd(30))} ${m.name}  ${c.dim(m.memory)}`)
   console.log(c.dim("\nFree right now with no account: opencode/deepseek-v4.1-flash-free (the top open-weight coder), opencode/big-pickle"))
+  console.log(c.dim("Never stuck: pool/auto uses the strongest model you can reach, and when a host says you're out it waits for that"))
+  console.log(c.dim("host's reset and moves to your next account, then the free mix, then your own computer. See metscode usage."))
 }
 
 // ---------- team ----------
