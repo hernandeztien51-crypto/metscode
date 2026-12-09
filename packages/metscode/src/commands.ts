@@ -231,7 +231,7 @@ export async function accountsCmd(args: string[], runOpencode: (args: string[]) 
 // ---------- models ----------
 
 export function modelsCmd() {
-  console.log(c.b("Strongest models now") + c.dim("  (BenchLM weighted coding score, 2026-12-02; higher is better)"))
+  console.log(c.b("Strongest models now") + c.dim("  (BenchLM weighted coding score, 2026-12-08; higher is better)"))
   for (const [i, m] of TOP_MODELS.entries()) {
     const score = m.score ? String(m.score).padStart(5) : "    ·"
     console.log(`  ${String(i + 1).padStart(2)}. ${score}  ${m.name.padEnd(22)} ${c.dim(m.open ? "open weights" : "closed")}  ${m.use ? c.p(m.use) : ""}`)

@@ -42,6 +42,8 @@ From source instead: `bun install`, then `packages/metscode/bin/metscode` (needs
 
 - **OpenCode Zen free models**, built in: `opencode/deepseek-v4.1-flash-free` (the top open-weight coding model
   right now), `opencode/big-pickle` and others.
+- **OVHcloud AI Endpoints** with no key: DeepSeek V4.1 Flash and gpt-oss-120b, 2 requests a minute per IP per
+  model (OVHcloud's documented anonymous tier).
 - **Pollinations**, third-party keyless: `pollinations/gpt-oss-20b` for chat, FLUX for images. No signup;
   one request at a time per IP; **your prompts go to Pollinations**.
 - **Ollama, LM Studio, vLLM, llama.cpp, Jan** on your own computer.
@@ -51,15 +53,21 @@ From source instead: `bun install`, then `packages/metscode/bin/metscode` (needs
 ## Never stuck: `pool/auto`
 
 Pick `pool/auto` (it's the default in the web page) and Metscode answers with the best model you can reach
-right now: DeepSeek V4 Pro, then Kimi K2.6, GLM 5.2, DeepSeek 4.1 Flash, Qwen3 Coder, then a mix of free
-models (OpenCode Zen's free models, OpenRouter, Groq, Cerebras, NVIDIA, Pollinations and your local Ollama).
+right now: Kimi K3.1 Pro, GLM 5.3, DeepSeek V4 Pro, Qwen3.8 2.4T, MiMo V2.6 Pro, DeepSeek V4.1 Flash, then a
+mix of free models (OpenCode Zen, OpenRouter's free Nemotron 3 Ultra 550B and Gemma 4, Groq, Cerebras, SambaNova,
+NVIDIA, OVHcloud, Pollinations), then whatever model you have installed in Ollama or LM Studio. That's 74 routes
+across 28 providers; 10 of them need no account at all.
 
 - **Waits for each host's own reset.** When a host says you've used today's free requests (a 429, or
   rate-limit headers that hit 0), Metscode skips it until the time it gave and uses your next host. Every
   `metscode` you run shares that list, so a host that's out isn't tried again by each new process.
 - **Most left first**: set `"strategy": "most-left"` on a pool and it starts with the host that has the most
   requests left today.
+- **Your own computer last**: Ollama and LM Studio are set to "auto", so Metscode uses the largest chat model you
+  have installed. With no internet at all, `pool/auto` still answers from it.
 - `metscode usage` shows what's left per host and which hosts are waiting for their reset, and when.
+- Paid hosts are used only where you've added that host's key. An OpenRouter key with credits pays for
+  OpenRouter's paid models; with no credits, only its free ones answer.
 
 Every request still goes to a host you connected (or a free model that needs no account) under that host's
 own limits. Connecting more free accounts with `metscode accounts` is what raises the total; Metscode doesn't
@@ -67,7 +75,7 @@ get around any host's limits.
 
 ## Accounts: one screen
 
-`metscode accounts` (or the Accounts tab in `metscode web`) lists 31 providers, free plans first, with what
+`metscode accounts` (or the Accounts tab in `metscode web`) lists 37 providers, free plans first, with what
 each free plan gives and how much you have left today. `metscode accounts connect groq`:
 
 1. opens the provider's own key page in your browser,

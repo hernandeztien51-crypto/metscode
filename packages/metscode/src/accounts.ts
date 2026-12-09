@@ -30,6 +30,7 @@ export const ACCOUNTS: Account[] = [
   // No account at all
   { id: "opencode", name: "OpenCode Zen free models", login: "none", env: ["OPENCODE_API_KEY"], url: "https://opencode.ai/docs/zen", free: "free models (e.g. deepseek-v4.1-flash-free, big-pickle) with no key; paid models need a Zen key", hosts: ["opencode.ai"] },
   { id: "pollinations", name: "Pollinations (third-party, keyless)", login: "none", env: [], url: "https://pollinations.ai/terms", free: "no signup; one request at a time per IP; text model gpt-oss-20b, images via flux", hosts: ["text.pollinations.ai", "image.pollinations.ai"], thirdParty: true, note: "your prompts go to Pollinations, an open-source third party" },
+  { id: "ovh", name: "OVHcloud AI Endpoints (no key)", login: "none", env: ["OVHCLOUD_API_KEY"], url: "https://www.ovhcloud.com/en/public-cloud/ai-endpoints/catalog/", free: "no key: 2 requests a minute per IP per model (OVHcloud's documented anonymous tier); DeepSeek V4.1 Flash and gpt-oss-120b. A key raises it to 400 a minute but needs a payment method", hosts: ["oai.endpoints.kepler.ai.cloud.ovh.net"] },
   { id: "ollama", name: "Ollama (local)", login: "local", env: [], url: "https://ollama.com/download", free: "free, runs on your computer; as large as your memory allows" },
   { id: "lmstudio", name: "LM Studio (local)", login: "local", env: [], url: "https://lmstudio.ai", free: "free, runs on your computer" },
   // Free plans with a key from the provider's own page (no card)
@@ -40,6 +41,7 @@ export const ACCOUNTS: Account[] = [
   { id: "mistral", name: "Mistral", login: "key", env: ["MISTRAL_API_KEY"], url: "https://console.mistral.ai/api-keys", free: "Experiment plan: free, large monthly token allowance, prompts may be used for training", hosts: ["api.mistral.ai"] },
   { id: "github-models", name: "GitHub Models", login: "key", env: ["GITHUB_TOKEN"], url: "https://github.com/settings/personal-access-tokens", free: "about 15 req/min and 150–1,000 req/day; token needs the models:read permission", hosts: ["models.github.ai"] },
   { id: "github-copilot", name: "GitHub Copilot", login: "oauth", env: [], command: ["auth", "login", "github-copilot"], url: "https://github.com/features/copilot", free: "Copilot Free plan or your paid plan; sign in with a code in your browser" },
+  { id: "sambanova", name: "SambaNova", login: "key", env: ["SAMBANOVA_API_KEY"], url: "https://cloud.sambanova.ai", free: "free with no payment method: 20 requests a day each for gpt-oss-120b and Gemma 4 31B", hosts: ["api.sambanova.ai"] },
   { id: "nvidia", name: "NVIDIA NIM", login: "key", env: ["NVIDIA_API_KEY"], url: "https://build.nvidia.com", free: "free developer access, about 40 req/min", hosts: ["integrate.api.nvidia.com"] },
   { id: "huggingface", name: "Hugging Face", login: "key", env: ["HF_TOKEN"], url: "https://huggingface.co/settings/tokens", free: "small monthly credit for inference providers", hosts: ["router.huggingface.co"] },
   { id: "chutes", name: "Chutes", login: "key", env: ["CHUTES_API_KEY"], url: "https://chutes.ai", free: "community tier", hosts: ["llm.chutes.ai"] },
@@ -50,6 +52,10 @@ export const ACCOUNTS: Account[] = [
   { id: "codebuff", name: "Codebuff", login: "key", env: ["CODEBUFF_API_KEY"], url: "https://www.codebuff.com", free: "Codebuff's own plan", kind: "agent" },
   // Paid, with your key
   { id: "deepseek", name: "DeepSeek", login: "key", env: ["DEEPSEEK_API_KEY"], url: "https://platform.deepseek.com/api_keys", free: "pay as you go (V4.1 Flash $0.30 in / $1.20 out per 1M tokens, half price off-peak)", hosts: ["api.deepseek.com"] },
+  { id: "nebius", name: "Nebius Token Factory", login: "key", env: ["NEBIUS_API_KEY"], url: "https://docs.tokenfactory.nebius.com/", free: "paid; Kimi K3.1 Pro, GLM 5.3, DeepSeek", hosts: ["api.tokenfactory.nebius.com"] },
+  { id: "scaleway", name: "Scaleway", login: "key", env: ["SCALEWAY_API_KEY"], url: "https://www.scaleway.com/en/docs/generative-apis/", free: "paid; GLM 5.3, DeepSeek V4.1 Flash (EU hosting)", hosts: ["api.scaleway.ai"] },
+  { id: "siliconflow", name: "SiliconFlow", login: "key", env: ["SILICONFLOW_API_KEY"], url: "https://cloud.siliconflow.com/models", free: "paid; Qwen3.8 2.4T, DeepSeek V4 Pro", hosts: ["api.siliconflow.com"] },
+  { id: "xiaomi", name: "Xiaomi MiMo", login: "key", env: ["XIAOMI_API_KEY"], url: "https://platform.xiaomimimo.com/#/docs", free: "paid; MiMo V2.6 Pro", hosts: ["api.xiaomimimo.com"] },
   { id: "anthropic", name: "Anthropic (Claude)", login: "key", env: ["ANTHROPIC_API_KEY"], url: "https://console.anthropic.com/settings/keys", free: "paid", hosts: ["api.anthropic.com"] },
   { id: "openai", name: "OpenAI", login: "key", env: ["OPENAI_API_KEY"], url: "https://platform.openai.com/api-keys", free: "paid; also used for images and video", hosts: ["api.openai.com"] },
   { id: "xai", name: "xAI (Grok)", login: "key", env: ["XAI_API_KEY"], url: "https://console.x.ai", free: "paid", hosts: ["api.x.ai"] },

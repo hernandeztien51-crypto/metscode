@@ -102,7 +102,7 @@ function poolHosts(hosts: Record<string, string>, order: string[] = []) {
     .map(([id, model]) => {
       // "zen#hy4" is the zen host serving a second model in the same pool.
       const h = POOL_HOSTS[id.split("#")[0]]
-      return { id, name: h.name, baseURL: h.baseURL, model, apiKeyEnv: h.env, effortStyle: h.effort, ...(h.publicKey ? { publicKey: h.publicKey } : {}), ...(h.env.length ? {} : { keyless: true, apiKey: "local" }) }
+      return { id, name: h.name, baseURL: h.baseURL, model, apiKeyEnv: h.env, effortStyle: h.effort, ...(h.publicKey ? { publicKey: h.publicKey } : {}), ...(h.anonymous ? { anonymous: true } : {}), ...(h.env.length ? {} : { keyless: true, apiKey: "local" }) }
     })
 }
 

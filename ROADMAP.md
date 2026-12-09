@@ -42,6 +42,14 @@ were joined into one 3-second video. A start frame switches fal's model to its i
 the gallery; chat answered and kept the same session on a second message; saving a key worked and an unknown
 key name was refused; studio made an image. Without the token: 401. With a foreign Host header: 421.
 
+**More ways in (round 6)**: `pool/auto` went from 47 routes on 20 providers to 74 routes on 28 providers, and
+from 7 to 10 routes that need no account. New pools: Kimi K3.1 Pro (top open model on Terminal-Bench 4.1),
+GLM 5.3, Qwen3.8 2.4T, MiMo V2.6 Pro; DeepSeek V4.1 Flash gained Scaleway and OVHcloud. New free routes:
+OVHcloud's no-key tier, SambaNova's free tier, OpenRouter's free Nemotron 3 Ultra 550B and Gemma 4 31B.
+End to end with no keys and no internet (every cloud host refused), three `metscode run -m pool/auto` runs
+answered from a stand-in Ollama's largest model: 7.5 s, then 4.2 s and 4.3 s once the unreachable hosts were
+set aside. Ids and URLs come from the model catalog bundled with opencode; Nebius's URL moved to Token Factory.
+
 **Never stuck (round 5)**: three separate `metscode run -m pool/big` processes on mocks, where the first
 host answered 429 with a one-hour retry and the pool fell back to the next model. All three answered, in about
 5 s each (start-up included). The 429 host was called once in total, not once per process, because the
@@ -55,7 +63,7 @@ Tested with a fake curl for each case.
 
 **Earlier rounds**: DeepSeek pool failover (no added time over a healthy host; plain opencode took 91 s on a
 dead host), pools for every shared model, effort levels, Cloudflare Worker routing, agents (real OpenCode CLI),
-themes, connectors, projects, Termux install, self-update, streaming. 21 tests pass in total.
+themes, connectors, projects, Termux install, self-update, streaming. 25 tests pass in total.
 
 ## Not tested here, or partly done
 
@@ -69,8 +77,10 @@ themes, connectors, projects, Termux install, self-update, streaming. 21 tests p
 - **Hosted download**: binaries are on the GitHub release. The plain `curl … | sh` line works only once the
   repo is public; while it's private, use the `gh api …` line in the README.
 - **Termux on a real phone**: not run here. If proot-distro is old, `--work-dir` may be missing; `pkg upgrade` fixes it.
-- **Top-model scores** are from BenchLM's page of 2026-12-02. Gemini 4, GPT-6.x and Kimi K3.1 have no
-  Metscode id yet because their API ids weren't published there; pick them from the provider's list.
+- **Top-model scores** are from BenchLM's page refreshed 2026-12-08. GLM 5.3, Qwen3.8 and MiMo have no BenchLM
+  score there yet.
+- **OVHcloud's no-key tier**: its docs list the anonymous limit, but another line says every request needs a
+  key. If OVHcloud refuses, Metscode sets it aside for 15 minutes and moves on.
 - **Web page**: replies stream part by part, not word by word (opencode's `run` reports finished parts). Browser sign-ins (Copilot, Qoder) still run from
   the terminal; the page shows the command.
 - **Freebuff**: launched as-is only. It has no headless mode or API, so it can't be a model or a team member.

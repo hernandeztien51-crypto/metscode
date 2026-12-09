@@ -32,6 +32,8 @@ export interface PoolHost {
   keyless?: boolean
   /** Key to send when you have none, for a host's own documented no-account tier. */
   publicKey?: string
+  /** The host documents use with no key at all (its own lower rate limit); your key is used when set. */
+  anonymous?: boolean
 }
 
 export interface PoolSettings {
@@ -123,7 +125,7 @@ class PoolModel implements LanguageModelV3 {
   }
 
   private order(): PoolHost[] {
-    const usable = this.hosts.filter((h) => h.enabled !== false && (h.keyless || keyFor(h)))
+    const usable = this.hosts.filter((h) => h.enabled !== false && (h.keyless || h.anonymous || keyFor(h)))
     if (usable.length === 0) {
       const wanted = this.hosts.map((h) => (Array.isArray(h.apiKeyEnv) ? h.apiKeyEnv[0] : h.apiKeyEnv) ?? h.id).join(", ")
       throw setupError(`Metscode pool "${this.modelId}": no host has an API key. Set one of: ${wanted}`)
@@ -153,7 +155,7 @@ class PoolModel implements LanguageModelV3 {
       apiKey: keyFor(host) ?? "none",
       headers: host.headers,
       includeUsage: true,
-      fetch: this.watch(host, effortFetch(host.effortStyle ?? "reasoning_effort", () => level)),
+      fetch: this.watch(host, anonymousFetch(host, effortFetch(host.effortStyle ?? "reasoning_effort", () => level))),
     })
     // Drop effort keys from provider options; the fetch wrapper writes them per host.
     const passthrough: Record<string, Record<string, unknown>> = {}
@@ -189,9 +191,11 @@ class PoolModel implements LanguageModelV3 {
 
   async doGenerate(options: LanguageModelV3CallOptions) {
     const errors: string[] = []
-    for (const host of this.order()) {
-      const { model, call } = this.inner(host, options)
+    for (const listed of this.order()) {
+      let host = listed
       try {
+        host = await resolveLocal(listed)
+        const { model, call } = this.inner(host, options)
         const result = await model.doGenerate(call)
         this.current = host.id
         this.note(host, "ok")
@@ -207,9 +211,11 @@ class PoolModel implements LanguageModelV3 {
 
   async doStream(options: LanguageModelV3CallOptions) {
     const errors: string[] = []
-    for (const host of this.order()) {
-      const { model, call } = this.inner(host, options)
+    for (const listed of this.order()) {
+      let host = listed
       try {
+        host = await resolveLocal(listed)
+        const { model, call } = this.inner(host, options)
         const result = await model.doStream(call)
         // Peek the first part so an error event before any output still fails over.
         const reader = result.stream.getReader()
@@ -240,6 +246,52 @@ class PoolModel implements LanguageModelV3 {
     }
     throw new Error(`All pool hosts failed for ${this.modelId}: ${errors.join("; ")}`)
   }
+}
+
+/** With no key, send no Authorization header at all (a host's documented anonymous tier). */
+function anonymousFetch(host: PoolHost, inner: typeof fetch): typeof fetch {
+  if (!host.anonymous || keyFor(host)) return inner
+  return ((input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers)
+    headers.delete("authorization")
+    return inner(input, { ...init, headers })
+  }) as typeof fetch
+}
+
+const localPicks = new Map<string, Promise<string>>()
+
+/** Pick the model to use on a local server: the largest chat model it has (Ollama), else the first it lists. */
+export async function pickLocalModel(baseURL: string, timeoutMs = 1500): Promise<string> {
+  const root = baseURL.replace(/\/v1\/?$/, "")
+  const get = async (url: string) => {
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
+    if (!res.ok) throw new Error(`${url} answered ${res.status}`)
+    return res.json() as Promise<any>
+  }
+  const chat = (name: string) => !/embed|rerank|whisper|tts|guard|clip|bge|nomic/i.test(name)
+  try {
+    const tags = await get(`${root}/api/tags`)
+    const models = ((tags?.models ?? []) as { name: string; size?: number }[]).filter((m) => chat(m.name))
+    if (models.length) return models.sort((a, b) => (b.size ?? 0) - (a.size ?? 0))[0].name
+  } catch {}
+  const list = await get(`${baseURL.replace(/\/$/, "")}/models`).catch((error) => {
+    throw Object.assign(new Error(`no local model server at ${baseURL}: ${(error as Error)?.message}`), { statusCode: 503 })
+  })
+  const first = ((list?.data ?? []) as { id: string }[]).map((m) => m.id).find(chat)
+  if (!first) throw Object.assign(new Error(`${baseURL} has no chat models installed`), { statusCode: 503 })
+  return first
+}
+
+/** A local host whose model is "auto" uses whatever you have installed. */
+async function resolveLocal(host: PoolHost): Promise<PoolHost> {
+  if (host.model !== "auto" || !host.keyless) return host
+  let pick = localPicks.get(host.baseURL)
+  if (!pick) {
+    pick = pickLocalModel(host.baseURL)
+    localPicks.set(host.baseURL, pick)
+    pick.catch(() => localPicks.delete(host.baseURL))
+  }
+  return { ...host, model: await pick }
 }
 
 export function createMetsPool(settings: PoolSettings = {}, bench = new Bench(process.env.METSCODE_BENCH_FILE ?? undefined)) {

@@ -127,7 +127,7 @@ export const AGENTS = [
 // ---------- Pools for every model that more than one host serves ----------
 
 /** Connection details for hosts that can sit in a pool. */
-export const POOL_HOSTS: Record<string, { name: string; baseURL: string; env: string[]; effort: EffortStyle; publicKey?: string }> = {
+export const POOL_HOSTS: Record<string, { name: string; baseURL: string; env: string[]; effort: EffortStyle; publicKey?: string; anonymous?: boolean }> = {
   // OpenCode Zen's free models need no account: opencode itself sends the key "public" for them.
   // With your own Zen key (OPENCODE_API_KEY) that key is used instead. Ids from opencode's model catalog, Dec 2026.
   zen: { name: "OpenCode Zen (free models)", baseURL: "https://opencode.ai/inference/openai/v1", env: ["OPENCODE_API_KEY"], effort: "reasoning_effort", publicKey: "public" },
@@ -141,7 +141,14 @@ export const POOL_HOSTS: Record<string, { name: string; baseURL: string; env: st
   minimax: { name: "MiniMax", baseURL: "https://api.minimax.io/v1", env: ["MINIMAX_API_KEY"], effort: "none" },
   nvidia: { name: "NVIDIA NIM", baseURL: "https://integrate.api.nvidia.com/v1", env: ["NVIDIA_API_KEY"], effort: "none" },
   sambanova: { name: "SambaNova", baseURL: "https://api.sambanova.ai/v1", env: ["SAMBANOVA_API_KEY"], effort: "none" },
-  nebius: { name: "Nebius AI Studio", baseURL: "https://api.studio.nebius.com/v1", env: ["NEBIUS_API_KEY"], effort: "reasoning_effort" },
+  nebius: { name: "Nebius Token Factory", baseURL: "https://api.tokenfactory.nebius.com/v1", env: ["NEBIUS_API_KEY"], effort: "reasoning_effort" },
+  // Your own Zen key, for Zen's paid models (kept apart from the free "zen" host so free use never needs a key).
+  zenkey: { name: "OpenCode Zen (your key)", baseURL: "https://opencode.ai/inference/openai/v1", env: ["OPENCODE_API_KEY"], effort: "reasoning_effort" },
+  // OVHcloud documents anonymous use: 2 requests a minute per IP per model with no key, 400 with your key.
+  ovh: { name: "OVHcloud AI Endpoints", baseURL: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", env: ["OVHCLOUD_API_KEY"], effort: "reasoning_effort", anonymous: true },
+  scaleway: { name: "Scaleway Generative APIs", baseURL: "https://api.scaleway.ai/v1", env: ["SCALEWAY_API_KEY"], effort: "reasoning_effort" },
+  xiaomi: { name: "Xiaomi MiMo", baseURL: "https://api.xiaomimimo.com/v1", env: ["XIAOMI_API_KEY"], effort: "none" },
+  lmstudio: { name: "LM Studio (local)", baseURL: "http://127.0.0.1:1234/v1", env: [], effort: "reasoning_effort" },
   hyperbolic: { name: "Hyperbolic", baseURL: "https://api.hyperbolic.xyz/v1", env: ["HYPERBOLIC_API_KEY"], effort: "none" },
   chutes: { name: "Chutes", baseURL: "https://llm.chutes.ai/v1", env: ["CHUTES_API_KEY"], effort: "none" },
   baseten: { name: "Baseten Model APIs", baseURL: "https://inference.baseten.co/v1", env: ["BASETEN_API_KEY"], effort: "none" },
@@ -162,10 +169,31 @@ export interface PoolModelDef {
  * `metscode providers refresh` rebuilds these from every host's live /models list.
  */
 /** What `pool/auto` tries, in order: strongest pools first, then everything free, then your own computer. */
-export const AUTO_CHAIN = ["deepseek-v4-pro", "kimi-k2.6", "glm-5.2", "deepseek-v4.1-flash", "qwen3-coder-480b", "free-mix"]
+export const AUTO_CHAIN = ["kimi-k3.1-pro", "glm-5.3", "deepseek-v4-pro", "qwen3.8-2.4t", "mimo-v2.6-pro", "deepseek-v4.1-flash", "kimi-k2.6", "glm-5.2", "qwen3-coder-480b", "free-mix"]
 
 export const POOLS: Record<string, PoolModelDef> = {
-  "deepseek-v4.1-flash": { name: "DeepSeek V4.1 Flash", reasoning: true, hosts: { ...Object.fromEntries(DEEPSEEK_POOL.map((h) => [h.id, h.model])), zen: "deepseek-v4.1-flash-free" } },
+  "deepseek-v4.1-flash": {
+    name: "DeepSeek V4.1 Flash",
+    reasoning: true,
+    hosts: { ...Object.fromEntries(DEEPSEEK_POOL.map((h) => [h.id, h.model])), zen: "deepseek-v4.1-flash-free", scaleway: "deepseek-v4.1-flash-1017", ovh: "deepseek-v4.1-flash-1017" },
+  },
+  // Newest open-weight leaders (Dec 2026). Ids from opencode's bundled model catalog of each host.
+  "kimi-k3.1-pro": {
+    name: "Kimi K3.1 Pro",
+    reasoning: true,
+    hosts: { moonshot: "kimi-k3.1-pro", openrouter: "moonshotai/kimi-k3.1-pro", nebius: "moonshotai/Kimi-K3.1-Pro", together: "moonshotai/Kimi-K3.1-Pro", zenkey: "kimi-k3.1-pro" },
+  },
+  "glm-5.3": {
+    name: "GLM 5.3",
+    reasoning: true,
+    hosts: { zai: "glm-5.3", openrouter: "z-ai/glm-5.3", nebius: "zai-org/GLM-5.3", together: "zai-org/GLM-5.3", deepinfra: "zai-org/GLM-5.3", chutes: "zai-org/GLM-5.3", sambanova: "GLM-5.3", scaleway: "glm-5.3", zenkey: "glm-5.3" },
+  },
+  "qwen3.8-2.4t": {
+    name: "Qwen3.8 2.4T",
+    reasoning: true,
+    hosts: { openrouter: "qwen/qwen3.8-2.4t-a95b", siliconflow: "Qwen/Qwen3.8-2.4T-A95B", chutes: "Qwen/Qwen3.8-2.4T-A95B", novita: "qwen/qwen3.8-2.4t-a95b" },
+  },
+  "mimo-v2.6-pro": { name: "MiMo V2.6 Pro", reasoning: true, hosts: { xiaomi: "mimo-v2.6-pro", openrouter: "xiaomi/mimo-v2.6-pro" } },
   "deepseek-v4-pro": {
     name: "DeepSeek V4 Pro",
     reasoning: true,
@@ -181,16 +209,23 @@ export const POOLS: Record<string, PoolModelDef> = {
     reasoning: false,
     hosts: {
       zen: "deepseek-v4.1-flash-free",
+      "openrouter#ultra": "nvidia/nemotron-3-ultra-550b-a55b:free",
       openrouter: "recursive/flint-v1.0:free",
+      "openrouter#gemma": "google/gemma-4-31b-it:free",
       groq: "openai/gpt-oss-120b",
+      sambanova: "gpt-oss-120b",
       cerebras: "gpt-oss-120b",
       "zen#hy4": "hy4-flash-free",
       "zen#mimo": "mimo-v2.6-flash-free",
       nvidia: "openai/gpt-oss-120b",
       "zen#nemotron": "nemotron-3.5-super-vl-free",
       "zen#pickle": "big-pickle",
+      "ovh#ds": "deepseek-v4.1-flash-1017",
+      ovh: "gpt-oss-120b",
       pollinations: "gpt-oss-20b",
-      ollama: "gpt-oss:20b",
+      // "auto": the largest chat model you have installed.
+      ollama: "auto",
+      lmstudio: "auto",
     },
   },
   "deepseek-r1": {
@@ -273,22 +308,24 @@ export function autoPools(live: Record<string, string[]>): Record<string, Record
 }
 
 /**
- * Strongest models right now, best first. Scores: BenchLM weighted coding, data of 2026-12-02.
- * `use` is a Metscode model id where the id is known; otherwise pick it from that provider's live list.
+ * Strongest models right now, best first. Scores: BenchLM weighted coding, data refreshed 2026-12-08.
+ * Open-weight ranks also checked against Terminal-Bench 4.1 (Artificial Analysis run, read 2026-12-07).
+ * `use` is a Metscode model id.
  */
 export const TOP_MODELS: { name: string; maker: string; open: boolean; score: number; use?: string; via: string }[] = [
+  { name: "Gemini 4 Neon", maker: "Google", open: false, score: 92.4, use: "google/gemini-4-neon", via: "Google AI Studio key, or OpenRouter" },
   { name: "Claude Fable 5.2", maker: "Anthropic", open: false, score: 92.3, use: "anthropic/claude-fable-5-2", via: "Anthropic key, or OpenRouter" },
-  { name: "Gemini 4 Carbon", maker: "Google", open: false, score: 91.8, via: "Google AI Studio key (pick it in the google provider)" },
-  { name: "Gemini 4 Neon", maker: "Google", open: false, score: 91.1, via: "Google AI Studio key" },
-  { name: "GPT-6.2 Astra", maker: "OpenAI", open: false, score: 88.7, via: "OpenAI key (pick it in the openai provider)" },
-  { name: "Claude Opus 5.5", maker: "Anthropic", open: false, score: 88.1, use: "anthropic/claude-opus-5-5", via: "Anthropic key, OpenCode Zen" },
-  { name: "Claude Sonnet 5.5", maker: "Anthropic", open: false, score: 86.4, use: "anthropic/claude-sonnet-5-5", via: "Anthropic key, OpenCode Zen" },
-  { name: "GPT-6 Astra", maker: "OpenAI", open: false, score: 81.9, via: "OpenAI key" },
-  { name: "DeepSeek V4.1 Flash", maker: "DeepSeek", open: true, score: 76.4, use: "pool/deepseek-v4.1-flash", via: "12 hosts pooled, or free on OpenCode Zen (opencode/deepseek-v4.1-flash-free)" },
-  { name: "Kimi K3.1 Pro", maker: "Moonshot", open: true, score: 73.1, via: "Moonshot key" },
-  { name: "Hy4 preview", maker: "Tencent", open: true, score: 71.6, via: "free on OpenCode Zen (hy4-flash-free is its small sibling)" },
-  { name: "GLM 5.2", maker: "Z.ai", open: true, score: 0, use: "pool/glm-5.2", via: "Z.ai, OpenRouter and others (top open-weight pick in Layer3Labs, Oct 2026)" },
-  { name: "DeepSeek V4 Pro", maker: "DeepSeek", open: true, score: 0, use: "pool/deepseek-v4-pro", via: "DeepSeek and others" },
+  { name: "Gemini 4 Carbon", maker: "Google", open: false, score: 91.8, use: "google/gemini-4-carbon", via: "Google AI Studio key, or OpenRouter" },
+  { name: "GPT-6.2 Astra", maker: "OpenAI", open: false, score: 90.3, use: "openai/gpt-6.2-astra", via: "OpenAI key" },
+  { name: "Claude Opus 5.5", maker: "Anthropic", open: false, score: 87.5, use: "anthropic/claude-opus-5-5", via: "Anthropic key, OpenCode Zen" },
+  { name: "Claude Sonnet 5.5", maker: "Anthropic", open: false, score: 86, use: "anthropic/claude-sonnet-5-5", via: "Anthropic key, OpenCode Zen" },
+  { name: "GPT-6.2 Sol", maker: "OpenAI", open: false, score: 82.5, use: "openai/gpt-6.2-sol", via: "OpenAI key" },
+  { name: "DeepSeek V4.1 Flash", maker: "DeepSeek", open: true, score: 78.7, use: "pool/deepseek-v4.1-flash", via: "15 hosts pooled; free on OpenCode Zen and OVHcloud with no account" },
+  { name: "Kimi K3.1 Pro", maker: "Moonshot", open: true, score: 74.7, use: "pool/kimi-k3.1-pro", via: "Moonshot, OpenRouter, Nebius, Together, Zen key (top open model on Terminal-Bench 4.1)" },
+  { name: "GLM 5.3", maker: "Z.ai", open: true, score: 0, use: "pool/glm-5.3", via: "9 hosts pooled (Z.ai, OpenRouter, Nebius, SambaNova and more)" },
+  { name: "Qwen3.8 2.4T", maker: "Alibaba", open: true, score: 0, use: "pool/qwen3.8-2.4t", via: "OpenRouter, SiliconFlow, Chutes, Novita" },
+  { name: "MiMo V2.6 Pro", maker: "Xiaomi", open: true, score: 0, use: "pool/mimo-v2.6-pro", via: "Xiaomi, OpenRouter" },
+  { name: "Nemotron 3 Ultra 550B", maker: "NVIDIA", open: true, score: 0, use: "pool/free-mix", via: "free on OpenRouter (nvidia/nemotron-3-ultra-550b-a55b:free)" },
 ]
 
 /** Local models that run with Ollama, largest first, with the memory they roughly need. */
