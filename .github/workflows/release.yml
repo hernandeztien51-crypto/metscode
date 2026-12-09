@@ -1,0 +1,54 @@
+# Builds the five Metscode binaries and publishes them as a GitHub release.
+# Run it from the Actions tab ("Run workflow", enter a version like 0.4.0), or push a tag like v0.4.0.
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, like 0.4.0"
+        required: true
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Version
+        run: |
+          v="${{ github.event.inputs.version }}"
+          [ -n "$v" ] || v="${GITHUB_REF_NAME#v}"
+          echo "V=${v#v}" >> "$GITHUB_ENV"
+      - run: bun install
+      - name: Build
+        working-directory: packages/cli
+        run: |
+          skip=""
+          for t in linux-x64 linux-arm64 darwin-arm64 darwin-x64 windows-x64; do
+            OPENCODE_VERSION="$V" OPENCODE_CHANNEL=metscode OPENCODE_TARGET=$t \
+              bun run script/build.ts --metscode $skip --skip-web-ui --outdir=dist-metscode-$t
+            skip="--skip-install"
+          done
+      - name: Package
+        run: |
+          mkdir out
+          for t in linux-x64 linux-arm64 darwin-arm64 darwin-x64; do
+            gzip -9 -c packages/cli/dist-metscode-$t/cli-$t/bin/metscode > out/metscode-$t.gz
+          done
+          gzip -9 -c packages/cli/dist-metscode-windows-x64/cli-windows-x64/bin/metscode.exe > out/metscode-windows-x64.exe.gz
+          (cd out && sha256sum metscode-*.gz > SHA256SUMS)
+          echo "$V" > out/VERSION
+          cp install.sh install.ps1 out/
+          gunzip -c out/metscode-linux-x64.gz > /tmp/metscode && chmod +x /tmp/metscode && /tmp/metscode --version
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v$V" >/dev/null 2>&1 || gh release create "v$V" --target "$GITHUB_SHA" --title "Metscode $V" --notes "See README.md for the one-command install."
+          gh release upload "v$V" out/* --clobber
