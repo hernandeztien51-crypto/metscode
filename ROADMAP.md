@@ -1,9 +1,26 @@
 # Metscode roadmap: what works, what's stubbed
 
-Tested 2026-12-03 in a sandbox that blocks most AI hosts. Live calls ran against local mock servers
+Tested 2026-12-03 to 2026-12-09 in a sandbox that blocks most AI hosts. Live calls ran against local mock servers
 that speak each provider's protocol. Nothing here was tested with a real key.
 
 ## Works, measured
+
+**Faster, cheaper, fixes itself (round 7, 0.7.0)**
+- Fastest first: among hosts that serve the same model, the next request goes to the one that has answered
+  fastest (a running average, shared across processes in `speed.json`). Untried hosts get one request so they're
+  measured. On mocks (900, 400 and 150 ms) listed slowest first, 20 requests: 18.0 s and 20 calls to the slow
+  host in listed order; 4.0 s and 1 call to the slow host fastest-first. Hosts in `free-mix` keep their order,
+  since that order is "best free model first", and `most-left` pools aren't reordered.
+- Answer cache: the same finished text request is answered from disk for a day. Same 10 requests twice: 10 host
+  calls instead of 20; the repeat pass took 1 ms instead of 1.5 s. Tool-call answers and unfinished answers are
+  never kept; streaming answers replay as a stream. The key includes the pool's host list, so a config change
+  doesn't reuse old answers.
+- `metscode doctor` now fixes things itself: writes a missing config, saves a broken one aside and writes a
+  fresh one, adds pools that are new in this version, prunes old answers, finds local servers and looks at every
+  `pool/auto` route. Tested on an empty config, a broken config and a healthy one; with a stand-in Ollama it
+  reported "1 of 76 routes answer right now" (the sandbox blocks the cloud hosts) and named Ollama as next.
+- After `metscode update`, the first start refreshes the generated pools by itself (your own providers stay).
+- 32 tests pass (7 new).
 
 **Termux, GitHub, updates (round 4, 0.4.0)**
 - `install.sh` finds Termux, installs `proot-distro`, sets up Ubuntu once, copies Metscode in and writes a
@@ -63,7 +80,7 @@ Tested with a fake curl for each case.
 
 **Earlier rounds**: DeepSeek pool failover (no added time over a healthy host; plain opencode took 91 s on a
 dead host), pools for every shared model, effort levels, Cloudflare Worker routing, agents (real OpenCode CLI),
-themes, connectors, projects, Termux install, self-update, streaming. 25 tests pass in total.
+themes, connectors, projects, Termux install, self-update, streaming.
 
 ## Not tested here, or partly done
 

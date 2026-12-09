@@ -65,6 +65,14 @@ across 28 providers; 10 of them need no account at all.
   requests left today.
 - **Your own computer last**: Ollama and LM Studio are set to "auto", so Metscode uses the largest chat model you
   have installed. With no internet at all, `pool/auto` still answers from it.
+- **Fastest first.** Metscode times every answer and, among hosts serving the same model, sends the next request
+  to the one that answered fastest (each new host gets one try so it's measured). The timings are shared by every
+  `metscode` you run. On mock hosts (900 ms, 400 ms, 150 ms) listed slowest first, 20 requests took 18.0 s in
+  your listed order and 4.0 s fastest-first. Turn it off with `"fastestFirst": false` in the pool's settings.
+- **The same question twice costs nothing.** A finished text answer is kept on your computer for a day; asking
+  exactly the same thing again (same model, same conversation, same settings) answers from it in about 1 ms and
+  uses none of your quota. Answers that call tools are never reused. Turn it off with `"cache": false` or
+  `METSCODE_NO_CACHE=1`.
 - `metscode usage` shows what's left per host and which hosts are waiting for their reset, and when.
 - Paid hosts are used only where you've added that host's key. An OpenRouter key with credits pays for
   OpenRouter's paid models; with no credits, only its free ones answer.
@@ -94,17 +102,18 @@ Freebuff signs in inside Freebuff. You always do the signing in; Metscode never 
 | `metscode web [--port 4141]` | Metscode in your browser: Chat, Models, Accounts, Usage, Studio, Team. Local only by default. |
 | `metscode accounts [connect\|remove <id>]` | Connect each provider's own plan. |
 | `metscode free` | Everything free: no account, local, free plans, agents. |
-| `metscode best` | Strongest models now (BenchLM coding scores, 2026-12-02), cloud and local, with the id to use. |
+| `metscode best` | Strongest models now (BenchLM coding scores, 2026-12-08), cloud and local, with the id to use. |
 | `metscode usage` | Requests today and quota left, per host and per pool, read from each host's rate-limit headers. |
 | `metscode team debate\|review\|delegate\|chat "task" --models a,b` | Models talking to models: argue then a verdict; write then review until approved; split, work in parallel, merge; group chat. Any model, pool or agent can be a member. |
 | `metscode studio image\|video\|reel\|gallery` | Images, video and multi-shot reels from any connected provider, with 10 style presets and 14 camera moves. A reel chains each shot from the last frame of the one before and joins them (needs ffmpeg). |
+| `metscode doctor [--offline]` | Checks everything and fixes what it can by itself: writes a missing config, saves a broken one aside and writes a fresh one, adds new pools after an update (your own providers are kept), clears old cached answers, finds Ollama, LM Studio and llama.cpp, and looks at every `pool/auto` route to show how many answer right now and where your next request goes. If a host turns your key down, it offers to replace it on the spot. |
 | `metscode update [--check]` | Replace Metscode with the newest GitHub release, after checking its SHA-256. |
 | `metscode pool [model\|order a,b]` | **Pooled models**: one model served by many hosts is one entry, `pool/<model>`. 15 starters, including DeepSeek V4.1 Flash (12 hosts), DeepSeek V4 Pro, Kimi K2.6, GLM 5.2 and `free-mix` (the best free model on each of your free accounts). A host that errors sits out 60 s and the next one answers. |
 | `metscode providers [refresh]` | 29 built in, 28 extra hosts, 15 pools, 5 agents. `refresh` asks your hosts for their live model lists and pools every model two or more share. |
 | `metscode route cloudflare\|worker\|warp\|proxy\|off\|status` | Your model traffic through your own Cloudflare AI Gateway, Worker or WARP. |
 | `metscode agents` | OpenCode, Kilo, Crush, Qoder and Codebuff, picked like a model: `-m agent-qoder/default`. |
 | `metscode freebuff`, `metscode qoder` | Launch those apps as they are. |
-| `metscode theme use\|new\|from-image`, `connectors`, `projects`, `open`, `doctor` | Themes, MCP connectors, named projects, health check. |
+| `metscode theme use\|new\|from-image`, `connectors`, `projects`, `open` | Themes, MCP connectors, named projects. |
 
 Everything else (`serve`, `mcp`, `auth`, `models`, `session`…) is opencode's own CLI.
 

@@ -4,6 +4,7 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import { setupError } from "./agent-model.ts"
 import { Bench, readQuota } from "./quota.ts"
+import { AnswerCache, cacheable } from "./cache.ts"
 import type {
   LanguageModelV3,
   LanguageModelV3CallOptions,
@@ -32,6 +33,8 @@ export interface PoolHost {
   keyless?: boolean
   /** Key to send when you have none, for a host's own documented no-account tier. */
   publicKey?: string
+  /** Which pool model this host came from (set by the pool); hosts of one model are reordered fastest first. */
+  group?: string
   /** The host documents use with no key at all (its own lower rate limit); your key is used when set. */
   anonymous?: boolean
 }
@@ -47,6 +50,12 @@ export interface PoolSettings {
   cooldownMs?: number
   /** Model id -> other model ids to fall through to when every host of this one is out. */
   fallback?: Record<string, string[]>
+  /** Within one model's hosts, try the fastest first (untried hosts get one turn to be measured). Default true. */
+  fastestFirst?: boolean
+  /** Model ids whose hosts serve different models on purpose, so their order is a quality order. */
+  keepOrder?: string[]
+  /** Reuse the answer to an identical request (finished text only, kept a day). Default true. */
+  cache?: boolean
   /** Log which host served each request to stderr when METSCODE_POOL_DEBUG=1. */
   debug?: boolean
 }
@@ -120,6 +129,7 @@ class PoolModel implements LanguageModelV3 {
     private readonly hosts: PoolHost[],
     private readonly settings: PoolSettings,
     private readonly bench: Bench,
+    private readonly answers: AnswerCache = new AnswerCache(""),
   ) {
     this.provider = settings.name ?? "metscode-pool"
   }
@@ -139,12 +149,34 @@ class PoolModel implements LanguageModelV3 {
       const room = (h: PoolHost) => this.bench.remaining(key(h)) ?? 0.5
       fresh = fresh.map((h, i) => ({ h, i })).sort((a, b) => room(b.h) - room(a.h) || a.i - b.i).map((x) => x.h)
     }
+    if (this.settings.fastestFirst !== false && this.settings.strategy !== "most-left") fresh = this.fastest(fresh, key)
     let list = [...fresh, ...benched]
     if (this.settings.strategy === "round-robin" && fresh.length > 1) {
       const start = this.cursor++ % fresh.length
       list = [...fresh.slice(start), ...fresh.slice(0, start), ...benched]
     }
     return list
+  }
+
+  /** Reorder each run of same-model hosts by measured speed; untried hosts first so each gets measured once. */
+  private fastest(hosts: PoolHost[], key: (h: PoolHost) => string): PoolHost[] {
+    const keep = new Set(this.settings.keepOrder ?? ["free-mix"])
+    const out: PoolHost[] = []
+    let run: PoolHost[] = []
+    const flush = () => {
+      if (run.length > 1 && !keep.has(run[0].group ?? "")) {
+        const score = (h: PoolHost) => this.bench.speed(key(h)) ?? -1
+        run = run.map((h, i) => ({ h, i })).sort((a, b) => score(a.h) - score(b.h) || a.i - b.i).map((x) => x.h)
+      }
+      out.push(...run)
+      run = []
+    }
+    for (const h of hosts) {
+      if (run.length && run[0].group !== h.group) flush()
+      run.push(h)
+    }
+    flush()
+    return out
   }
 
   private inner(host: PoolHost, options: LanguageModelV3CallOptions): { model: LanguageModelV3; call: LanguageModelV3CallOptions } {
@@ -169,7 +201,9 @@ class PoolModel implements LanguageModelV3 {
   /** Read each answer's rate-limit headers, so a host that's out is skipped until its own reset. */
   private watch(host: PoolHost, inner: typeof fetch): typeof fetch {
     return (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const started = Date.now()
       const res = await inner(input, init)
+      if (res.ok) this.bench.timed(`${host.id}|${host.model}`, Date.now() - started)
       this.bench.observe(`${host.id}|${host.model}`, readQuota(res.headers, res.status), this.settings.cooldownMs ?? 60_000)
       return res
     }) as typeof fetch
@@ -189,7 +223,19 @@ class PoolModel implements LanguageModelV3 {
     this.note(host, `failed: ${(error as Error)?.message ?? String(error)}`)
   }
 
+  private cacheKey(options: LanguageModelV3CallOptions) {
+    if (this.settings.cache === false) return undefined
+    const route = this.hosts.map((h) => `${h.id}:${h.model}`).join(",")
+    return this.answers.key(`${this.modelId}|${route}`, options as any)
+  }
+
   async doGenerate(options: LanguageModelV3CallOptions) {
+    const cacheKey = this.cacheKey(options)
+    const saved = cacheKey ? this.answers.get<any>(cacheKey) : undefined
+    if (saved?.content) {
+      this.note({ id: "cache", model: this.modelId } as PoolHost, "answered from cache")
+      return { ...saved, warnings: [], providerMetadata: { ...saved.providerMetadata, metscodePool: { host: "cache" } } }
+    }
     const errors: string[] = []
     for (const listed of this.order()) {
       let host = listed
@@ -199,6 +245,8 @@ class PoolModel implements LanguageModelV3 {
         const result = await model.doGenerate(call)
         this.current = host.id
         this.note(host, "ok")
+        if (cacheKey && cacheable([...result.content, { type: "finish", finishReason: result.finishReason }]))
+          this.answers.set(cacheKey, { content: result.content, finishReason: result.finishReason, usage: result.usage, providerMetadata: result.providerMetadata })
         return { ...result, providerMetadata: { ...result.providerMetadata, metscodePool: { host: host.id } } }
       } catch (error) {
         errors.push(`${host.id}: ${(error as Error)?.message}`)
@@ -210,6 +258,19 @@ class PoolModel implements LanguageModelV3 {
   }
 
   async doStream(options: LanguageModelV3CallOptions) {
+    const cacheKey = this.cacheKey(options)
+    const saved = cacheKey ? this.answers.get<LanguageModelV3StreamPart[]>(cacheKey) : undefined
+    if (Array.isArray(saved) && saved.length) {
+      this.note({ id: "cache", model: this.modelId } as PoolHost, "answered from cache")
+      return {
+        stream: new ReadableStream<LanguageModelV3StreamPart>({
+          start(controller) {
+            for (const part of saved) controller.enqueue(part)
+            controller.close()
+          },
+        }),
+      }
+    }
     const errors: string[] = []
     for (const listed of this.order()) {
       let host = listed
@@ -223,15 +284,33 @@ class PoolModel implements LanguageModelV3 {
         if (!first.done && first.value.type === "error") throw (first.value as { error: unknown }).error
         this.current = host.id
         this.note(host, "ok")
+        const parts: LanguageModelV3StreamPart[] = []
+        const answers = this.answers
+        const keep = (part: LanguageModelV3StreamPart) => {
+          if (cacheKey && part.type !== "raw") parts.push(part)
+        }
+        const done = () => {
+          if (cacheKey && cacheable(parts as any)) answers.set(cacheKey, parts)
+        }
         const stream = new ReadableStream<LanguageModelV3StreamPart>({
           start(controller) {
-            if (!first.done) controller.enqueue(first.value)
-            else controller.close()
+            if (!first.done) {
+              keep(first.value)
+              controller.enqueue(first.value)
+            } else {
+              done()
+              controller.close()
+            }
           },
           async pull(controller) {
             const next = await reader.read()
-            if (next.done) controller.close()
-            else controller.enqueue(next.value)
+            if (next.done) {
+              done()
+              controller.close()
+            } else {
+              keep(next.value)
+              controller.enqueue(next.value)
+            }
           },
           cancel(reason) {
             return reader.cancel(reason)
@@ -294,14 +373,14 @@ async function resolveLocal(host: PoolHost): Promise<PoolHost> {
   return { ...host, model: await pick }
 }
 
-export function createMetsPool(settings: PoolSettings = {}, bench = new Bench(process.env.METSCODE_BENCH_FILE ?? undefined)) {
+export function createMetsPool(settings: PoolSettings = {}, bench = new Bench(process.env.METSCODE_BENCH_FILE ?? undefined), answers = new AnswerCache()) {
   const cache = new Map<string, PoolModel>()
   const own = (modelId: string) => settings.models?.[modelId] ?? settings.hosts ?? []
   /** This model's hosts, then each fallback model's hosts, without repeats or loops. */
   const hostsFor = (modelId: string, seen = new Set<string>()): PoolHost[] => {
     if (seen.has(modelId)) return []
     seen.add(modelId)
-    const out = [...own(modelId)]
+    const out = own(modelId).map((h) => ({ ...h, group: h.group ?? modelId }))
     for (const next of settings.fallback?.[modelId] ?? []) out.push(...hostsFor(next, seen))
     const keys = new Set<string>()
     return out.filter((h) => !keys.has(`${h.id}|${h.model}`) && keys.add(`${h.id}|${h.model}`))
@@ -311,7 +390,7 @@ export function createMetsPool(settings: PoolSettings = {}, bench = new Bench(pr
     if (!model) {
       const hosts = hostsFor(modelId)
       if (hosts.length === 0) throw new Error(`Metscode pool has no hosts for model "${modelId}"`)
-      model = new PoolModel(modelId, hosts, settings, bench)
+      model = new PoolModel(modelId, hosts, settings, bench, answers)
       cache.set(modelId, model)
     }
     return model

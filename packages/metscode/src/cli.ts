@@ -185,7 +185,11 @@ export async function buildProviders(all = false, order: string[] = []) {
   return providers
 }
 
-async function setup(args: string[]) {
+declare const OPENCODE_VERSION: string | undefined
+const VERSION = typeof OPENCODE_VERSION !== "undefined" ? OPENCODE_VERSION : "dev"
+const VERSION_FILE = path.join(CONFIG_DIR, ".metscode-version")
+
+async function setup(args: string[], quiet = false) {
   const all = flag(args, "all") !== undefined
   const config = readJSON<Record<string, any>>(CONFIG_FILE, {})
   const generated = await buildProviders(all, config.providers?.pool?.settings?.order ?? [])
@@ -199,12 +203,126 @@ async function setup(args: string[]) {
   const cli = readJSON<Record<string, any>>(CLI_FILE, {})
   cli.theme ??= { name: "metscode" }
   writeJSON(CLI_FILE, cli)
+  writeFileSync(VERSION_FILE, VERSION)
+  if (quiet) return
   const keys = DEEPSEEK_POOL.filter((h) => hasKey(h.env)).length
   console.log(`${c.ok("✓")} Wrote ${CONFIG_FILE}`)
   console.log(`  ${Object.keys(generated.pool.models).length} pooled models (DeepSeek, Qwen, Kimi, GLM, gpt-oss, Llama, Mistral, MiniMax), DeepSeek 4.1 has keys for ${keys} of ${DEEPSEEK_POOL.length} hosts.`)
   console.log(c.dim(`  Run ${c.b("metscode providers refresh")} with your keys to pool every other model your hosts share.`))
   if (!keys) console.log(c.dim(`  No DeepSeek keys yet: set e.g. DEEPSEEK_API_KEY or OPENROUTER_API_KEY, then run ${c.b("metscode setup")} again.`))
   console.log(c.dim(`  No login needed: OpenCode Zen's free models, Pollinations (third-party: prompts go to them), Ollama, LM Studio and llama.cpp. See metscode free; connect more with metscode accounts.`))
+}
+
+function readFileSafe(file: string) {
+  try {
+    return readFileSync(file, "utf8").trim()
+  } catch {
+    return undefined
+  }
+}
+
+// ---------- doctor: check and fix by itself ----------
+
+type Check = "live" | "key-rejected" | "unreachable"
+
+/** One quick look at a host: does it answer, and does it take your key? */
+export async function checkHost(baseURL: string, key: string | undefined, open: boolean, timeoutMs = 3000): Promise<Check> {
+  try {
+    const res = await fetch(`${baseURL.replace(/\/$/, "")}/models`, { headers: key ? { authorization: `Bearer ${key}` } : {}, signal: AbortSignal.timeout(timeoutMs) })
+    if (res.ok) return "live"
+    // A no-key host may still list models only for accounts; it answered, so chat requests can go through.
+    if ((res.status === 401 || res.status === 403) && !open) return "key-rejected"
+    return res.status < 500 ? "live" : "unreachable"
+  } catch {
+    return "unreachable"
+  }
+}
+
+const LOCAL_SERVERS = [
+  { id: "ollama", name: "Ollama", baseURL: "http://127.0.0.1:11434/v1" },
+  { id: "lmstudio", name: "LM Studio", baseURL: "http://127.0.0.1:1234/v1" },
+  { id: "llamacpp", name: "llama.cpp", baseURL: "http://127.0.0.1:8080/v1" },
+]
+
+async function doctorCmd(args: string[]) {
+  const offline = flag(args, "offline") !== undefined
+  const fixed: string[] = []
+  console.log(c.b("Metscode doctor") + c.dim(`  ${VERSION} · checking and fixing what it can`))
+
+  // 1. Config: write it if missing, back up and rewrite it if broken, refresh it if older than this version.
+  let config: Record<string, any> | undefined
+  if (existsSync(CONFIG_FILE)) {
+    try {
+      config = JSON.parse(readFileSync(CONFIG_FILE, "utf8").replace(/^\s*\/\/.*$/gm, ""))
+    } catch {
+      const backup = `${CONFIG_FILE}.broken-${Date.now()}`
+      writeFileSync(backup, readFileSync(CONFIG_FILE))
+      writeFileSync(CONFIG_FILE, "{}\n")
+      fixed.push(`your config couldn't be read, so I saved it as ${path.basename(backup)} and wrote a fresh one`)
+      config = undefined
+    }
+  }
+  const pool = config?.providers?.pool?.settings?.models as Record<string, unknown[]> | undefined
+  const missing = Object.keys(POOLS).filter((id) => !pool?.[id])
+  if (!config || !pool || missing.length || readFileSafe(VERSION_FILE) !== VERSION) {
+    await setup([], true)
+    if (!config) fixed.push("wrote your config with every pool and agent")
+    else if (missing.length) fixed.push(`added ${missing.length} new pooled models (${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ", …" : ""}); your own providers are kept`)
+    else fixed.push("refreshed your pools for this version; your own providers are kept")
+    config = readJSON<Record<string, any>>(CONFIG_FILE, {})
+  }
+  console.log(`  ${c.ok("●")} config ${c.dim(CONFIG_FILE)}`)
+  doctorInfo()
+
+  // 2. Old answers and stale speed readings don't need to linger.
+  const { AnswerCache } = await import("./cache.ts")
+  const pruned = new AnswerCache().prune()
+  if (pruned) fixed.push(`cleared ${pruned} cached answers older than a day`)
+
+  if (offline) return doctorSummary(fixed, undefined)
+
+  // 3. Local model servers: found ones are used by pool/auto with their largest chat model.
+  const { pickLocalModel } = await import("./pool.ts")
+  const local = await Promise.all(LOCAL_SERVERS.map(async (s) => ({ ...s, model: await pickLocalModel(s.baseURL, 800).catch(() => undefined) })))
+  for (const s of local) console.log(`  ${s.model ? c.ok("●") : c.dim("○")} ${s.name}${s.model ? c.dim(`  will use ${s.model}`) : c.dim("  not running")}`)
+
+  // 4. Every route pool/auto can take right now: one quick look per host.
+  const routes = (config.providers?.pool?.settings?.models ?? {}) as Record<string, any[]>
+  const chain = AUTO_CHAIN.flatMap((m) => (routes[m] ?? []).map((h) => ({ ...h, pool: m })))
+  const usable = chain.filter((h) => h.keyless || h.anonymous || h.publicKey || hasKey(h.apiKeyEnv ?? []))
+  const looks = new Map<string, Promise<Check>>()
+  for (const h of usable) {
+    if (h.keyless && h.apiKey === "local") continue
+    const base = h.id.split("#")[0]
+    const key = (h.apiKeyEnv ?? []).map((e: string) => process.env[e]).find(Boolean) ?? h.publicKey
+    if (!looks.has(base)) looks.set(base, checkHost(h.baseURL, key, Boolean(h.anonymous || h.publicKey) && !(h.apiKeyEnv ?? []).some((e: string) => process.env[e])))
+  }
+  const results = new Map<string, Check>()
+  await Promise.all([...looks].map(async ([id, p]) => results.set(id, await p)))
+  const localUp = new Set(local.filter((s) => s.model).map((s) => s.id))
+  const live = usable.filter((h) => {
+    const base = h.id.split("#")[0]
+    return h.keyless && h.apiKey === "local" ? localUp.has(base) : results.get(base) === "live"
+  })
+  const rejected = [...results].filter(([, r]) => r === "key-rejected").map(([id]) => id)
+  const down = [...results].filter(([, r]) => r === "unreachable").map(([id]) => id)
+  const hostCount = new Set(live.map((h) => h.id.split("#")[0])).size
+  console.log(`  ${live.length ? c.ok("●") : c.warn("●")} pool/auto: ${c.b(String(live.length))} of ${chain.length} routes answer right now, across ${hostCount} host${hostCount === 1 ? "" : "s"}`)
+  if (rejected.length) console.log(`  ${c.warn("●")} keys these hosts turned down: ${rejected.join(", ")}`)
+  if (down.length) console.log(c.dim(`  ○ didn't answer just now (skipped automatically): ${down.join(", ")}`))
+  doctorSummary(fixed, live[0] ? `${live[0].pool} via ${live[0].name ?? live[0].id}` : undefined)
+
+  // 5. A key a host turned down: offer to replace it right here.
+  if (rejected.length && process.stdin.isTTY) {
+    const ok = prompt(`Replace the turned-down key${rejected.length > 1 ? "s" : ""} now? [Y/n]`)
+    if (!ok || /^y/i.test(ok)) for (const id of rejected) await accountsCmd(["connect", id === "zen" || id === "zenkey" ? "opencode" : id], runOpencode)
+  }
+}
+
+function doctorSummary(fixed: string[], first: string | undefined) {
+  for (const f of fixed) console.log(`  ${c.ok("✓")} fixed: ${f}`)
+  if (!fixed.length) console.log(`  ${c.ok("✓")} nothing needed fixing`)
+  if (first) console.log(`  ${c.ok("→")} your next request goes to ${c.b(first)} first`)
 }
 
 // ---------- providers / pool ----------
@@ -477,16 +595,11 @@ function external(cmd: string, args: string[], install: string) {
   return spawnSync(cmd, args, { stdio: "inherit" }).status ?? 1
 }
 
-function doctor() {
+function doctorInfo() {
   const route = readJSON<RouteSettings>(ROUTE_FILE, { mode: "off" })
-  console.log(c.b("Metscode doctor"))
-  console.log(`  bun ${Bun.version}   config ${existsSync(CONFIG_FILE) ? CONFIG_FILE : c.warn("missing: run metscode setup")}`)
-  console.log(`  route: ${describe(route)}`)
-  console.log(`  DeepSeek pool keys: ${DEEPSEEK_POOL.filter((h) => hasKey(h.env)).map((h) => h.id).join(", ") || c.dim("none")}`)
-  console.log(`  other keys: ${BUILTIN.concat(HOSTS as any).filter((p: any) => p.env.length && hasKey(p.env)).map((p: any) => p.id).join(", ") || c.dim("none")}`)
-  for (const [cmd, label] of [["qoder", "Qoder CLI"], ["freebuff", "Freebuff"], ["opencode", "OpenCode"], ["kilo", "Kilo CLI"], ["crush", "Crush"], ["ollama", "Ollama"]])
-    console.log(`  ${onPath(cmd) ? c.ok("●") : c.dim("○")} ${label}`)
-  console.log(`  ${hasKey(["CODEBUFF_API_KEY"]) ? c.ok("●") : c.dim("○")} Codebuff key`)
+  console.log(`  ${c.ok("●")} route: ${describe(route)}`)
+  for (const [cmd, label] of [["qoder", "Qoder CLI"], ["freebuff", "Freebuff"], ["opencode", "OpenCode"], ["kilo", "Kilo CLI"], ["crush", "Crush"]])
+    console.log(`  ${onPath(cmd) ? c.ok("●") : c.dim("○")} ${label}${onPath(cmd) ? "" : c.dim("  not installed (optional)")}`)
 }
 
 function help() {
@@ -510,7 +623,7 @@ function help() {
   ${c.b("metscode projects")} add|remove|list    ${c.b("metscode open")} <project>
   ${c.b("metscode agents")}                five opencode-family agents you can pick as models
   ${c.b("metscode freebuff")} | ${c.b("qoder")} [args]  launch those CLIs as they are
-  ${c.b("metscode doctor")}
+  ${c.b("metscode doctor")} [--offline]     check everything and fix what it can
   ${c.b("metscode update")} [--check]      get the newest release (checksum verified)`)
 }
 
@@ -519,7 +632,9 @@ export const isMetscodeCommand = (cmd?: string) => cmd !== undefined && COMMANDS
 
 /** First start: write providers, pool and agents before anything else. */
 export async function firstRun(cmd?: string) {
-  if (existsSync(CONFIG_FILE) || cmd === "setup" || cmd === "help" || cmd === "--help" || cmd === "-h" || cmd === "serve" || cmd === "--version" || cmd === "-v" || cmd === "version" || cmd === "update") return
+  // After an update, refresh the generated pools so new models and hosts show up; your own providers are kept.
+  if (existsSync(CONFIG_FILE) && VERSION !== "dev" && cmd !== "setup" && cmd !== "doctor" && readFileSafe(VERSION_FILE) !== VERSION) return setup([], true).catch(() => {})
+  if (existsSync(CONFIG_FILE) || cmd === "setup" || cmd === "doctor" || cmd === "help" || cmd === "--help" || cmd === "-h" || cmd === "serve" || cmd === "--version" || cmd === "-v" || cmd === "version" || cmd === "update") return
   await setup([])
 }
 
@@ -560,7 +675,7 @@ export async function main(argv = process.argv.slice(2)) {
       process.exitCode = external(onPath("qoder") || !onPath("qodercli") ? "qoder" : "qodercli", rest, "curl -fsSL https://qoder.com/install | bash   (or npm i -g @qoder-ai/qodercli)")
       return
     case "doctor":
-      return doctor()
+      return doctorCmd(rest)
     case "accounts":
     case "account":
     case "login":

@@ -75,6 +75,8 @@ const MAX_WAIT = 24 * 3_600_000
 export class Bench {
   private until = new Map<string, number>()
   private left = new Map<string, number>()
+  /** How fast each host answers (ms to the first byte, smoothed), shared across runs. */
+  private ms = new Map<string, number>()
   private timer: ReturnType<typeof setTimeout> | undefined
   private hooked = false
 
@@ -85,6 +87,24 @@ export class Bench {
       const now = Date.now()
       for (const [k, t] of Object.entries(saved)) if (t > now) this.until.set(k, t)
     } catch {}
+    try {
+      for (const [k, v] of Object.entries(JSON.parse(readFileSync(this.speedFile(), "utf8")) as Record<string, number>)) this.ms.set(k, v)
+    } catch {}
+  }
+
+  private speedFile() {
+    return path.join(path.dirname(this.file!), "speed.json")
+  }
+
+  /** Smoothed time to first byte for a host, if it has answered before. */
+  speed(key: string) {
+    return this.ms.get(key)
+  }
+
+  timed(key: string, ms: number) {
+    const old = this.ms.get(key)
+    this.ms.set(key, Math.round(old === undefined ? ms : old * 0.7 + ms * 0.3))
+    this.save()
   }
 
   get(key: string) {
@@ -131,6 +151,16 @@ export class Bench {
       mkdirSync(path.dirname(this.file), { recursive: true })
       writeFileSync(this.file, JSON.stringify(saved))
     } catch {}
+    if (this.ms.size) {
+      let speeds: Record<string, number> = {}
+      try {
+        speeds = JSON.parse(readFileSync(this.speedFile(), "utf8"))
+      } catch {}
+      for (const [k, v] of this.ms) speeds[k] = v
+      try {
+        writeFileSync(this.speedFile(), JSON.stringify(speeds))
+      } catch {}
+    }
   }
 
   /** Hosts still benched, with when they come back. */
