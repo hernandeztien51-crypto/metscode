@@ -58,7 +58,10 @@ why() {
   Either make the repo public on GitHub (Settings > Change visibility), or install the GitHub CLI
   ('pkg install gh' on Termux), run 'gh auth login', and run this installer again." ;;
     200) rel=$(curl -s -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$repo/releases/latest" || echo 000)
-      [ "$rel" = 404 ] && die "$repo has no release yet. On GitHub open Actions > release > Run workflow, then try again."
+      [ "$rel" = 404 ] && die "$repo has no release yet, so there's nothing to download.
+  This is a step in your web browser, not here: open https://github.com/$repo/actions/workflows/release.yml
+  while signed in to GitHub, tap \"Run workflow\", type a version like 0.7.0, tap the green \"Run workflow\" button,
+  wait about 15 minutes for it to finish, then run this install line again."
       die "the latest release of $repo doesn't have $name yet; it may still be building. Try again in a few minutes." ;;
     000) die "couldn't reach GitHub; check your internet connection" ;;
     *) die "GitHub answered $code; try again in a minute" ;;
