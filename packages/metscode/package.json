@@ -1,0 +1,25 @@
+{
+  "name": "@metscode/providers",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    "./pool": "./src/pool.ts",
+    "./qoder": "./src/qoder.ts",
+    "./codebuff": "./src/codebuff.ts",
+    "./catalog": "./src/catalog.ts",
+    "./cli-agent": "./src/cli-agent.ts",
+    "./theme": "./src/theme.ts",
+    "./route": "./src/route.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "2.0.41",
+    "@ai-sdk/provider": "3.0.8",
+    "@codebuff/sdk": "0.10.7",
+    "sharp": "0.34.5"
+  },
+  "bin": {
+    "metscode": "./bin/metscode"
+  }
+}

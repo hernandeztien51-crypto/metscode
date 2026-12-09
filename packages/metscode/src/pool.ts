@@ -1,0 +1,240 @@
+// Metscode pooled provider: one model entry backed by many OpenAI-compatible hosts.
+// It tries hosts in order (or round-robin), skips hosts with no API key, and fails over
+// on rate limits, server errors and network errors. Effort levels are translated per host.
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
+import { setupError } from "./agent-model.ts"
+import type {
+  LanguageModelV3,
+  LanguageModelV3CallOptions,
+  LanguageModelV3StreamPart,
+} from "@ai-sdk/provider"
+
+export type EffortStyle = "reasoning_effort" | "openrouter" | "thinking" | "none"
+
+export interface PoolHost {
+  /** Short id, e.g. "deepseek", "openrouter". */
+  id: string
+  name?: string
+  baseURL: string
+  /** Model id on this host. */
+  model: string
+  /** Literal key (prefer apiKeyEnv). */
+  apiKey?: string
+  /** Env var(s) that hold the key; the first one set is used. */
+  apiKeyEnv?: string | string[]
+  headers?: Record<string, string>
+  /** How this host spells reasoning effort. Default reasoning_effort. */
+  effortStyle?: EffortStyle
+  /** Set false to skip this host. */
+  enabled?: boolean
+  /** Hosts that need no key (local servers). */
+  keyless?: boolean
+}
+
+export interface PoolSettings {
+  name?: string
+  strategy?: "failover" | "round-robin"
+  /** Model id -> hosts. A plain `hosts` array applies to every model id. */
+  hosts?: PoolHost[]
+  models?: Record<string, PoolHost[]>
+  /** Milliseconds to keep a host benched after it fails. Default 60000. */
+  cooldownMs?: number
+  /** Log which host served each request to stderr when METSCODE_POOL_DEBUG=1. */
+  debug?: boolean
+}
+
+const RETRYABLE = new Set([408, 409, 425, 429, 500, 502, 503, 504, 520, 522, 524, 529])
+
+function keyFor(host: PoolHost): string | undefined {
+  if (host.apiKey) return host.apiKey
+  const envs = host.apiKeyEnv === undefined ? [] : Array.isArray(host.apiKeyEnv) ? host.apiKeyEnv : [host.apiKeyEnv]
+  for (const env of envs) {
+    const value = process.env[env]
+    if (value) return value
+  }
+  return undefined
+}
+
+function isRetryable(error: unknown): boolean {
+  const e = error as { statusCode?: number; isRetryable?: boolean; name?: string; cause?: unknown }
+  if (typeof e?.statusCode === "number") return RETRYABLE.has(e.statusCode) || e.statusCode === 401 || e.statusCode === 402 || e.statusCode === 403 || e.statusCode === 404
+  if (e?.isRetryable) return true
+  // fetch / socket errors
+  return true
+}
+
+function effortFrom(options: LanguageModelV3CallOptions): string | undefined {
+  const all = Object.values(options.providerOptions ?? {}) as Record<string, unknown>[]
+  for (const entry of all) {
+    const value = entry?.reasoningEffort ?? entry?.effort
+    if (typeof value === "string") return value
+  }
+  return undefined
+}
+
+/** Fetch wrapper that writes the effort level into the request body in the host's dialect. */
+function effortFetch(style: EffortStyle, effort: () => string | undefined): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const level = effort()
+    if (!level || style === "none" || !init?.body || typeof init.body !== "string") return fetch(input, init)
+    try {
+      const body = JSON.parse(init.body)
+      delete body.reasoning_effort
+      if (level === "none" || level === "off") {
+        if (style === "thinking") body.thinking = { type: "disabled" }
+        if (style === "openrouter") body.reasoning = { enabled: false }
+      } else if (style === "openrouter") body.reasoning = { effort: level === "max" ? "high" : level }
+      else if (style === "thinking") {
+        body.thinking = { type: "enabled" }
+        body.reasoning_effort = level
+      } else body.reasoning_effort = level
+      return fetch(input, { ...init, body: JSON.stringify(body) })
+    } catch {
+      return fetch(input, init)
+    }
+  }) as typeof fetch
+}
+
+class PoolModel implements LanguageModelV3 {
+  readonly specificationVersion = "v3" as const
+  readonly provider: string
+  readonly supportedUrls = {}
+  private cursor = 0
+  private current: string | undefined
+
+  constructor(
+    readonly modelId: string,
+    private readonly hosts: PoolHost[],
+    private readonly settings: PoolSettings,
+    private readonly bench: Map<string, number>,
+  ) {
+    this.provider = settings.name ?? "metscode-pool"
+  }
+
+  private order(): PoolHost[] {
+    const usable = this.hosts.filter((h) => h.enabled !== false && (h.keyless || keyFor(h)))
+    if (usable.length === 0) {
+      const wanted = this.hosts.map((h) => (Array.isArray(h.apiKeyEnv) ? h.apiKeyEnv[0] : h.apiKeyEnv) ?? h.id).join(", ")
+      throw setupError(`Metscode pool "${this.modelId}": no host has an API key. Set one of: ${wanted}`)
+    }
+    const now = Date.now()
+    const fresh = usable.filter((h) => (this.bench.get(`${h.id}|${h.model}`) ?? 0) <= now)
+    const benched = usable.filter((h) => (this.bench.get(`${h.id}|${h.model}`) ?? 0) > now)
+    let list = [...fresh, ...benched]
+    if (this.settings.strategy === "round-robin" && fresh.length > 1) {
+      const start = this.cursor++ % fresh.length
+      list = [...fresh.slice(start), ...fresh.slice(0, start), ...benched]
+    }
+    return list
+  }
+
+  private inner(host: PoolHost, options: LanguageModelV3CallOptions): { model: LanguageModelV3; call: LanguageModelV3CallOptions } {
+    const level = effortFrom(options)
+    const provider = createOpenAICompatible({
+      name: host.id,
+      baseURL: host.baseURL,
+      apiKey: keyFor(host) ?? "none",
+      headers: host.headers,
+      includeUsage: true,
+      fetch: effortFetch(host.effortStyle ?? "reasoning_effort", () => level),
+    })
+    // Drop effort keys from provider options; the fetch wrapper writes them per host.
+    const passthrough: Record<string, Record<string, unknown>> = {}
+    for (const value of Object.values(options.providerOptions ?? {}) as Record<string, unknown>[]) {
+      const { reasoningEffort: _a, effort: _b, ...rest } = value ?? {}
+      Object.assign((passthrough[host.id] ??= {}), rest)
+    }
+    return { model: provider.chatModel(host.model), call: { ...options, providerOptions: passthrough as any } }
+  }
+
+  private note(host: PoolHost, outcome: string) {
+    if (this.settings.debug || process.env.METSCODE_POOL_DEBUG === "1")
+      process.stderr.write(`[metscode-pool] ${this.modelId} -> ${host.id} (${host.model}): ${outcome}\n`)
+  }
+
+  private fail(host: PoolHost, error: unknown) {
+    this.bench.set(`${host.id}|${host.model}`, Date.now() + (this.settings.cooldownMs ?? 60_000))
+    this.note(host, `failed: ${(error as Error)?.message ?? String(error)}`)
+  }
+
+  async doGenerate(options: LanguageModelV3CallOptions) {
+    const errors: string[] = []
+    for (const host of this.order()) {
+      const { model, call } = this.inner(host, options)
+      try {
+        const result = await model.doGenerate(call)
+        this.current = host.id
+        this.note(host, "ok")
+        return { ...result, providerMetadata: { ...result.providerMetadata, metscodePool: { host: host.id } } }
+      } catch (error) {
+        errors.push(`${host.id}: ${(error as Error)?.message}`)
+        this.fail(host, error)
+        if (!isRetryable(error) || options.abortSignal?.aborted) throw error
+      }
+    }
+    throw new Error(`All pool hosts failed for ${this.modelId}: ${errors.join("; ")}`)
+  }
+
+  async doStream(options: LanguageModelV3CallOptions) {
+    const errors: string[] = []
+    for (const host of this.order()) {
+      const { model, call } = this.inner(host, options)
+      try {
+        const result = await model.doStream(call)
+        // Peek the first part so an error event before any output still fails over.
+        const reader = result.stream.getReader()
+        const first = await reader.read()
+        if (!first.done && first.value.type === "error") throw (first.value as { error: unknown }).error
+        this.current = host.id
+        this.note(host, "ok")
+        const stream = new ReadableStream<LanguageModelV3StreamPart>({
+          start(controller) {
+            if (!first.done) controller.enqueue(first.value)
+            else controller.close()
+          },
+          async pull(controller) {
+            const next = await reader.read()
+            if (next.done) controller.close()
+            else controller.enqueue(next.value)
+          },
+          cancel(reason) {
+            return reader.cancel(reason)
+          },
+        })
+        return { ...result, stream }
+      } catch (error) {
+        errors.push(`${host.id}: ${(error as Error)?.message}`)
+        this.fail(host, error)
+        if (!isRetryable(error) || options.abortSignal?.aborted) throw error
+      }
+    }
+    throw new Error(`All pool hosts failed for ${this.modelId}: ${errors.join("; ")}`)
+  }
+}
+
+export function createMetsPool(settings: PoolSettings = {}) {
+  const bench = new Map<string, number>()
+  const cache = new Map<string, PoolModel>()
+  const hostsFor = (modelId: string) => settings.models?.[modelId] ?? settings.hosts ?? []
+  const languageModel = (modelId: string) => {
+    let model = cache.get(modelId)
+    if (!model) {
+      const hosts = hostsFor(modelId)
+      if (hosts.length === 0) throw new Error(`Metscode pool has no hosts for model "${modelId}"`)
+      model = new PoolModel(modelId, hosts, settings, bench)
+      cache.set(modelId, model)
+    }
+    return model
+  }
+  const provider = (modelId: string) => languageModel(modelId)
+  provider.languageModel = languageModel
+  provider.chat = languageModel
+  provider.specificationVersion = "v3"
+  provider.textEmbeddingModel = () => {
+    throw new Error("metscode-pool has no embedding models")
+  }
+  provider.imageModel = () => {
+    throw new Error("metscode-pool has no image models")
+  }
+  return provider
+}

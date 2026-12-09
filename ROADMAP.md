@@ -1,0 +1,84 @@
+# Metscode roadmap: what works, what's stubbed
+
+Tested 2026-12-03 in a sandbox that blocks most AI hosts. Live calls ran against local mock servers
+that speak each provider's protocol. Nothing here was tested with a real key.
+
+## Works, measured
+
+**Termux, GitHub, updates (round 4, 0.4.0)**
+- `install.sh` finds Termux, installs `proot-distro`, sets up Ubuntu once, copies Metscode in and writes a
+  `metscode` command that runs it there with your Termux home shared and your API keys passed through.
+  Tested with stand-ins for `pkg` and `proot-distro` on Linux x64; not run on a real phone. The Linux arm64
+  binary needs only glibc 2.17, which Ubuntu has.
+- Every install checks the binary against `SHA256SUMS`; a bad checksum stops the install.
+- `metscode update [--check]` reads the release's `VERSION`, downloads the binary for your system, checks its
+  SHA-256 and swaps it in. On a mock release: updated when newer, refused on a missing checksum, did nothing
+  when up to date. A private repo works through a signed-in `gh`. 2 tests.
+- Web chat streams: each part of the answer shows as soon as the model finishes it (`/api/chat/stream`).
+  On mocks: first text and the final answer arrived on one stream in 3.2 s.
+- `--version` no longer runs first-time setup.
+
+**One command (round 3)**
+- One self-contained binary per platform, built for Linux x64 and arm64, macOS arm64 and x64, Windows x64.
+  Only Linux x64 was run here: `--version` in 0.11 s; a pooled request with one failing host took 1.4 s
+  compiled vs 4.3 s from source (3x faster start).
+- First start writes the config by itself; `install.sh` / `install.ps1` install the one file.
+
+**Accounts, usage, free (round 3)**
+- `accounts connect` saved a pasted key to `keys.json` with mode 600, loaded it on the next start, showed the
+  account as connected, and `accounts remove` deleted it. Shell variables win over saved keys. 3 tests.
+- Usage: after one pooled request, `metscode usage` showed both mock hosts, the 429 on the bad host, and
+  "requests 990 of 1000 left, resets in 12s" from the rate-limit headers, plus a per-pool total.
+  Fixed on the way: usage written just before exit was lost.
+
+**Team mode (round 3)**: debate, review, delegate and chat each ran end to end through the real
+`metscode run`, about 4 s per turn from source on mocks (mostly start-up). Review stops on APPROVED. 2 tests.
+
+**Studio (round 3)**: on mock hosts, an image (Pollinations protocol), a video (fal's queue protocol with
+polling) and a 3-shot reel: each shot started from the last frame of the one before (ffmpeg), and the 3 clips
+were joined into one 3-second video. A start frame switches fal's model to its image-to-video version.
+
+**Web page (round 3)**: `metscode web` served the page; the state API listed models, 31 accounts, usage and
+the gallery; chat answered and kept the same session on a second message; saving a key worked and an unknown
+key name was refused; studio made an image. Without the token: 401. With a foreign Host header: 421.
+
+**Earlier rounds**: DeepSeek pool failover (no added time over a healthy host; plain opencode took 91 s on a
+dead host), pools for every shared model, effort levels, Cloudflare Worker routing, agents (real OpenCode CLI),
+themes, connectors, projects. 16 tests pass in total.
+
+## Not tested here, or partly done
+
+- **Real hosts**: no live call worked from the sandbox. Base URLs and model ids were checked against
+  docs pages read on 2026-12-03 for OpenCode Zen, DeepSeek, OpenRouter free models, Groq, Pollinations and
+  Qoder. Model ids for the new Kimi, GLM and DeepSeek V4 Pro pools on third-party hosts, and the studio's
+  default models on fal, Replicate and Google, follow each host's naming but weren't confirmed.
+  `metscode providers refresh` with your keys corrects pool ids from the live lists.
+- **macOS and Windows binaries**: built, not run. The macOS ones aren't code-signed, so `install.sh`
+  clears the quarantine flag; Windows SmartScreen may ask once.
+- **Hosted download**: binaries are on the GitHub release. The plain `curl … | sh` line works only once the
+  repo is public; while it's private, use the `gh api …` line in the README.
+- **Termux on a real phone**: not run here. If proot-distro is old, `--work-dir` may be missing; `pkg upgrade` fixes it.
+- **Top-model scores** are from BenchLM's page of 2026-12-02. Gemini 4, GPT-6.x and Kimi K3.1 have no
+  Metscode id yet because their API ids weren't published there; pick them from the provider's list.
+- **Web page**: replies stream part by part, not word by word (opencode's `run` reports finished parts). Browser sign-ins (Copilot, Qoder) still run from
+  the terminal; the page shows the command.
+- **Freebuff**: launched as-is only. It has no headless mode or API, so it can't be a model or a team member.
+- **Qoder**: needs your `qoder login` or a personal access token.
+- **Quota left** shows only for hosts that send rate-limit headers (OpenAI-style, Groq, Cerebras, Anthropic).
+
+## Not built, on purpose
+
+- No IP rotation, and nothing to use OpenCode's, Qoder's or anyone's paid models without the account or key
+  they require, or to stretch a free tier past its limits. Routing is your own traffic through your own Cloudflare.
+- No reverse-engineered or private endpoints, no reused sessions or tokens, no unofficial Freebuff toolkits.
+- No account creation or terms accepted on your behalf.
+- Third-party keyless services are limited to ones with public docs and terms that name the model they serve.
+  LLM7 was left out because its terms and model source couldn't be confirmed.
+- The studio is Metscode's own design; it doesn't copy any other app's name, look or presets.
+
+## Next
+
+- One run with real keys to fix any host URL or model id that's off.
+- A browser sign-in button in the web page.
+- A build made for Android itself, so Termux wouldn't need Ubuntu (Bun has no Android build yet).
+- A TUI screen for accounts, pool order and route.

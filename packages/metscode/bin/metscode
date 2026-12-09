@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Metscode launcher. Needs Bun 1.4+.
+DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+exec bun "$DIR/../src/cli.ts" "$@"
