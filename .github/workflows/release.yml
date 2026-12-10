@@ -45,7 +45,9 @@ jobs:
           (cd out && sha256sum metscode-*.gz > SHA256SUMS)
           echo "$V" > out/VERSION
           cp install.sh install.ps1 out/
-          gunzip -c out/metscode-linux-x64.gz > /tmp/metscode && chmod +x /tmp/metscode && /tmp/metscode --version
+          # The app keeps its own temp files in /tmp/metscode, so check the binary from somewhere else.
+          mkdir -p "$RUNNER_TEMP/check" && gunzip -c out/metscode-linux-x64.gz > "$RUNNER_TEMP/check/metscode"
+          chmod +x "$RUNNER_TEMP/check/metscode" && "$RUNNER_TEMP/check/metscode" --version
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
