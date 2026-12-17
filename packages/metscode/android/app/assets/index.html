@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data:; connect-src 'self' file: https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'">
+<title>Metscode</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand"><span class="logo">M</span><b>Metscode</b></div>
+  <button id="modelBtn" class="chip" aria-label="Choose model">Auto</button>
+  <button id="effortBtn" class="chip" aria-label="Thinking effort">effort: default</button>
+  <button id="newBtn" class="icon" aria-label="New chat" title="New chat">＋</button>
+</header>
+
+<main>
+  <section id="view-chat" class="view on">
+    <div class="log" id="chatLog"></div>
+    <form class="composer" id="chatForm">
+      <textarea id="chatInput" rows="1" placeholder="Ask anything" enterkeyhint="send"></textarea>
+      <button class="send" id="chatSend" type="submit" aria-label="Send">➤</button>
+    </form>
+  </section>
+
+  <section id="view-agent" class="view">
+    <div class="bar"><span class="mut">Agent works in its own folder on this phone.</span><button class="link" id="filesBtn">Files</button></div>
+    <div class="log" id="agentLog"></div>
+    <form class="composer" id="agentForm">
+      <textarea id="agentInput" rows="1" placeholder="Tell the agent what to build or fix" enterkeyhint="send"></textarea>
+      <button class="send" id="agentSend" type="submit" aria-label="Send">➤</button>
+    </form>
+  </section>
+
+  <section id="view-accounts" class="view scroll">
+    <h2>Accounts</h2>
+    <p class="mut">Free models work with no account. Each free key you add gives Metscode more hosts to switch between when one is busy, so answers keep coming. Keys stay on this phone and go only to that provider.</p>
+    <div id="accountList"></div>
+  </section>
+
+  <section id="view-usage" class="view scroll">
+    <h2>Models and hosts</h2>
+    <div id="usageBox"></div>
+  </section>
+
+  <section id="view-settings" class="view scroll">
+    <h2>Settings</h2>
+    <div id="settingsBox"></div>
+  </section>
+</main>
+
+<nav id="tabs">
+  <button data-view="chat" class="on"><i>💬</i>Chat</button>
+  <button data-view="agent"><i>🛠</i>Agent</button>
+  <button data-view="accounts"><i>🔑</i>Accounts</button>
+  <button data-view="usage"><i>📊</i>Usage</button>
+  <button data-view="settings"><i>⚙</i>Settings</button>
+</nav>
+
+<div id="sheet" class="sheet" hidden><div class="sheet-body" id="sheetBody"></div></div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="catalog.js"></script>
+<script src="pool.js"></script>
+<script src="agent.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

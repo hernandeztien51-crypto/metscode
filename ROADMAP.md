@@ -5,6 +5,20 @@ that speak each provider's protocol. Nothing here was tested with a real key.
 
 ## Works, measured
 
+**Android app (round 8, 0.8.0)**
+- A real APK, `com.metscode.app`: chat, agent, accounts, usage and settings, built from the same model and
+  host catalog as the desktop app. 43.7 KB download vs 109 MB for the Linux arm64 binary plus about 30 MB of
+  Ubuntu under Termux, and one tap to install instead of `pkg`, `proot-distro` and a shell script.
+- Built without Android Studio: `javac`, `dx`, its own manifest and resource writer, zip alignment and a v2
+  signature. Checked with androguard; the binary layout matches an APK made by Google's tools.
+- Same routing as the CLI, in the app: failover across hosts, fastest host first, saved answers for a day,
+  a host that says its quota is used up is set aside. 13 tests; 21 JVM checks for the Java network and file
+  code. In a phone-size headless browser on mocks: a busy host was skipped, a repeat question in a new chat came
+  back with no request, the agent wrote a file and ran a command after Allow.
+- Found and fixed on the way: Stop could hang on a streaming reply, deleting "." would have emptied the agent's
+  folder, the agent's last answer went to an old bubble, an empty bubble and a stray cursor, Auto listed twice.
+- Not yet run on a phone or emulator, and no real provider was called. The agent's shell is Android's toybox.
+
 **Faster, cheaper, fixes itself (round 7, 0.7.0)**
 - Fastest first: among hosts that serve the same model, the next request goes to the one that has answered
   fastest (a running average, shared across processes in `speed.json`). Untried hosts get one request so they're

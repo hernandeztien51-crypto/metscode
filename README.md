@@ -5,6 +5,14 @@ an Accounts screen, a web page, models that talk to each other, an image and vid
 Cloudflare routing, five opencode-family agents, its own themes, connectors and projects.
 There is no Metscode account.
 
+## Android app
+
+[Download metscode.apk](https://github.com/hernandeztien51-crypto/metscode/raw/main/packages/metscode/android/metscode.apk)
+(about 44 KB, Android 8.0 or newer). Open it on your phone and allow installs from your browser or file app
+when Android asks. Chat with pooled free models, an agent that edits files and runs commands in its own folder,
+accounts, usage and settings, with no Termux needed. Details and what was tested:
+[packages/metscode/android](packages/metscode/android/README.md).
+
 ## Install: one command
 
 Linux, macOS and Android (Termux):
